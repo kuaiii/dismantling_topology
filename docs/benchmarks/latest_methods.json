@@ -1,0 +1,29 @@
+{
+  "rem_num": {
+    "MIND": 61.5,
+    "CoreHD": 63.333333,
+    "pagerank": 77.375,
+    "degree": 90.5,
+    "TAD": 109.25,
+    "GraphCLIP": 99.625,
+    "random": 135.0
+  },
+  "r_auc": {
+    "MIND": 0.191805,
+    "CoreHD": 0.211132,
+    "pagerank": 0.22424,
+    "degree": 0.250737,
+    "TAD": 0.30119,
+    "GraphCLIP": 0.319737,
+    "random": 0.378699
+  },
+  "time_s": {
+    "MIND": 1.384934,
+    "CoreHD": 0.11439,
+    "pagerank": 0.022656,
+    "degree": 0.021571,
+    "TAD": 0.036478,
+    "GraphCLIP": 0.962626,
+    "random": 0.026756
+  }
+}

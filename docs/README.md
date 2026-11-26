@@ -6,7 +6,7 @@
 
 ## 1. 项目概述
 
-本库实现了 **21 种网络拆解（Network Dismantling）算法**，覆盖经典启发式、谱方法、信息论方法、图神经网络（GNN）和强化学习（RL）五大类。所有算法通过统一接口 `dismantle(G, method, stop_condition)` 调用，输入为 `networkx.Graph`，输出为拆解序列。
+本库实现了 **24 种网络拆解（Network Dismantling）算法**，覆盖经典启发式、谱方法、信息论方法、图神经网络（GNN）、强化学习（RL）、有向网络营养级分析、大模型自动启发式搜索与图基础模型八大类。所有算法通过统一接口 `dismantle(G, method, stop_condition)` 调用，输入为 `networkx.Graph`，输出为拆解序列。
 
 ### 1.1 算法分类总览
 
@@ -21,6 +21,10 @@
 | **信息论/纠缠** | entanglement_small/mid/large, vertex_entanglement | 基于 Shannon 熵的谱计算 |
 | **监督 GNN** | GDM, GDM+R | GAT 学习节点重要性 + 可选重插入优化 |
 | **强化学习+GNN** | FINDER | DQN + GraphSAGE，逐步决策移除节点 |
+| **强化学习（无手工特征）** | **MIND** | 消息迭代 profile + all-to-one 注意力 + SAC 策略（AAAI-26） |
+| **有向网络/营养级** | **TAD** | 营养级 incoherence 中心性，按 NI 分数降序（Nat. Commun. 2026） |
+| **大模型自动启发式搜索** | **AutoSND** | LLM 三阶段树搜索生成并筛选拆解程序（2026） |
+| **图基础模型（大模型）** | **GraphCLIP** | 文本-图对比预训练 + 节点读数（WWW 2025） |
 
 ---
 
@@ -39,8 +43,11 @@ conda activate kanResilience
 
 | 包 | 版本 | 用途 |
 |----|------|------|
-| torch | 2.3.0+cu121 | GDM 的 GAT 模型推理 |
+| torch | 2.3.0+cu121 | GDM 的 GAT 模型推理；MIND / GraphCLIP |
 | torch_geometric | 2.7.0 | 图神经网络数据结构和层 |
+| torch_scatter | 2.1.2+pt23 | MIND 的 scatter 聚合；GraphCLIP 训练 |
+| igraph | 1.0.0 | MIND 官方环境（`DismantleEnv`）的图容器 |
+| transformers | 4.46.3 | **仅 GraphCLIP 训练**：冻结的 MiniLM 文本塔（torch 2.3 需 ≤4.46） |
 | networkx | 3.4.2 | 图数据结构和算法 |
 | numpy | 1.26.4 | 数值计算 |
 | scipy | 1.15.3 | 稀疏矩阵、谱分解 |
@@ -126,7 +133,8 @@ dismantle(G, method, stop_condition=None, **kwargs)
 ### 3.3 图标准化
 
 统一接口内部会自动执行：
-1. 将图转为无向简单图（去除自环、重边）
+1. 将图转为无向简单图（去除自环、重边）；**例外**：`DIRECTED_METHODS = {"TAD"}` 中的方法
+   保留原始方向（标准化为 `DiGraph`），其余方法仍走无向投影
 2. 将节点重新编号为 `0, 1, ..., n-1`
 3. 若方法返回的序列不完整，剩余节点按度降序补全
 4. 将结果映射回原始节点 ID
@@ -363,6 +371,144 @@ solution, time_cost = dqn.EvaluateRealData(G, stepRatio=0.01)
 
 ---
 
+### 4.11 MIND — Message Iteration Network Dismantler（AAAI-26 oral）
+
+- **出处**：Tian, Ferraro, Shorten, Jalili, Hamedmoghadam, *Learning Network Dismantling
+  Without Handcrafted Inputs*, AAAI 2026（oral），arXiv:2508.00706；代码
+  https://github.com/HaozheTian/MIND-ND
+- **原理**：
+  1. 每个节点以常量特征初始化，连续 6 层消息传递得到 **message-iteration profile**
+     （消除了对手工结构特征的依赖）；
+  2. **all-to-one attention** 把整图状态与候选节点表示聚合，读出每个候选的 Q 值；
+  3. SAC 策略在小型合成图上训练，逐步移除 Q 值最大的节点，直到 LCC < 10%·n。
+- **实现**：`network_dismantling/MIND/`。官方源码（commit `80d5b3c`）以子包形式 vendored，
+  权重 `upstream/saved/mind.ckpt`（2.6 MB）随库分发，运行时无需下载。相对上游只有两处
+  **非数值**改动：包内 import 改为相对导入（避免遮蔽顶层的 `env`/`networks`/`utils`），
+  以及索引张量显式 `torch.int64`（Windows 上 NumPy 会保留 int32，PyG scatter 需要 int64）。
+- **复杂度**：每步一次前向，约 `O(n + m)`；千节点图约 1–3 秒（GPU 更快）。
+- **参数**：
+
+  | 参数 | 说明 |
+  |---|---|
+  | `model_path` | 权重路径，默认 `network_dismantling/MIND/upstream/saved/mind.ckpt` |
+  | `device` | `cuda` / `cpu`，默认自动检测 |
+  | `verbose` | 打印官方 `validate` 的每图 AUC |
+
+- **注意**：官方策略自带停止规则（LCC < 10%·n），因此当 `stop_condition` 更严格时，
+  序列会比所需的短，其余节点按度降序补齐（库的统一约定）；依赖 `igraph`、`torch_scatter`。
+
+```python
+seq = dismantle(G, 'MIND', stop_condition=10)
+seq = dismantle(G, 'MIND', stop_condition=10, device='cpu')
+```
+
+---
+
+### 4.12 TAD — 有向网络的营养级拆解（Nature Communications 2026）
+
+- **出处**：Liu, Hu, Wang, Liu, Zhang, *Optimal dismantling of directed networks*,
+  Nature Communications 17, 7866 (2026), doi:10.1038/s41467-026-74467-1（arXiv:2512.11416）；
+  代码 https://github.com/GavinHust/TAD
+- **原理**：
+  1. 求营养级 `h`：`(diag(k_in + k_out) − A − Aᵀ) h = k_in − k_out` 的最小二乘解，平移使 `min(h)=0`；
+  2. **network incoherence (NI) 中心性** `F_i = Σ_j Â_ij (|h_j − h_i| + 1)²`，其中 `Â` 只保留
+     反向边（`h_j < h_i`）并把贡献同时记到两端 —— 高分节点落在维持 GSCC 的有向环上；
+  3. 按 `F_i` 降序移除（分数只算一次，静态排序，与作者 `TAD_analysis.py` 一致）。
+- **实现**：`network_dismantling/TAD/tad_nx.py`，纯 `numpy`/`scipy.sparse`，用稀疏 Laplacian
+  求解，避免官方实现里的 `n×n` 稠密矩阵。
+- **与官方实现的一致性**：在作者发布的 1000 节点 ER/SF 图上，营养级最大偏差 `2e-8`，
+  全局 incoherence `F` 完全一致，GSCC 曲线与作者发布的 `*_back.npy` **逐点相同**（最大偏差 0.0），
+  10 张图上 NI 排序与 `back` 排序完全相同。
+- **参数**：
+
+  | 参数 | 说明 |
+  |---|---|
+  | `target` | `"lcc"`（默认，本库口径）或 `"gscc"`（论文口径，需有向图） |
+  | `orientation` | 仅对无向输入有效：`"random"`（默认，固定种子随机定向）/ `"bidirected"` |
+  | `seed` | 随机定向的种子 |
+
+- **有向 vs 无向**：NI 中心性只在有向网络上非平凡。对称图里每条边都是互惠的
+  （`k_in == k_out`），线性系统右端为零 → `h` 为常数 → 所有 `F_i = 0`，排序退化成节点编号顺序。
+  这是度量的数学性质，不是实现缺陷。因此无向输入默认走固定种子随机定向并发出一次
+  `RuntimeWarning`；`orientation="bidirected"` 保留用来复现该退化现象。库的
+  `DIRECTED_METHODS` 集合保证 `dismantle()` 对 TAD 不会把有向图压成无向图。
+- **效果**：在按作者生成器构造的有向 SF 网络（n=1000，λ=2.2–3.2）上，GSCC-AUC 0.0135，
+  优于 PageRank 0.0335、自适应度 0.0476、随机 0.0800；有向 ER 上 AUC 仍最好，但到达阈值
+  所需移除数略多于自适应度（379.5 vs 355.0），与论文"ER 高 incoherence 时优势减弱"的结论一致。
+  在**无向**拓扑网络上（随机定向约定）TAD 不如 degree —— 这说明它的价值来自真实的方向性。
+
+```python
+seq = dismantle(DiGraph, 'TAD', stop_condition=10, target='gscc')  # 论文口径
+seq = dismantle(G, 'TAD', stop_condition=10)                        # 无向图：随机定向
+```
+
+---
+
+### 4.13 AutoSND — LLM 三阶段自动启发式搜索（2026）
+
+- **出处**：Hu, Fan, Deng, Cao, *AutoSND: From Execution Evidence to Structural Policies
+  for Automated Network Dismantling Heuristic Discovery*, arXiv:2608.03653 (2026)；
+  代码 https://github.com/MirrorNew/AutoSND
+- **原理**：三阶段树搜索，产出的是**完整可执行程序**而非打分函数：
+  - Stage I 从简单启发式出发广泛生成候选，归档执行证据（质量、耗时、失败状态）；
+  - Stage II 把证据编译成结构策略（允许的局部信号、邻域访问、状态更新范围）；
+  - Stage III 以策略为条件继续搜索，得到质量优先（`AutoSND-Q`）与速度优先（`AutoSND-S`）候选。
+- **实现**：`network_dismantling/AutoSND/`（上游源码 + `integration_adapters.autosnd_search_order`）。
+  候选程序在 `multiprocessing` 子进程里执行并带超时保护。
+- **参数 / 环境**：
+
+  | 项 | 说明 |
+  |---|---|
+  | `AUTOSND_API_URL` / `AUTOSND_API_KEY` / `AUTOSND_MODEL` | OpenAI 兼容接口；缺一即报错 |
+  | `selection` | `"quality"`（默认）或 `"speed"` |
+  | `config_path` | 默认 `upstream/configs/smoke.yaml`；正式搜索用 `paper.yaml` |
+  | `llm_client` | 可直接注入 `LLMClient`（离线契约测试用） |
+
+- **注意**：
+  - **每次调用都重新搜索**（不是加载固定策略），成本随候选数线性增长；产物写入 `runs/AutoSND/<时间戳>/`；
+  - Windows 下必须在 `if __name__ == "__main__":` 保护的脚本里调用（子进程 spawn 会重新导入主模块）；
+  - 该方法是目前唯一"LLM 原生"的拆解方法（LLM 生成拆解程序），与 GraphCLIP 的"大模型表征"路线不同。
+
+```python
+# Windows: 放在 main guard 内
+seq = dismantle(G, 'AutoSND', stop_condition=10)
+seq = dismantle(G, 'AutoSND', stop_condition=10, selection='speed')
+```
+
+---
+
+### 4.14 GraphCLIP — 图基础模型读数（WWW 2025）
+
+- **出处**：Zhu et al., *GraphCLIP: Enhancing Transferability in Graph Foundation Models
+  for Text-Attributed Graphs*, WWW 2025；代码 https://github.com/ZhuYun97/GraphCLIP
+- **原理**：12 层 GPS 图编码器（1024 通道）与**冻结**的 all-MiniLM-L6-v2 文本塔做对称
+  InfoNCE 对齐，输入是（根子图，图摘要）对；把子图/中心节点表示迁移到下游任务，无需目标图微调。
+- **为什么不能直接用官方权重**：GraphCLIP **没有 intervention head**，且发布权重只在 Google
+  Drive、训练于带文本属性的引文网络。因此本库按参考项目（P06-ARCH-HDKR）的 GFM 基线做法：
+  1. 用确定性结构句子（度、聚类、coreness、邻居平均度）替代不存在的文本属性；
+  2. 用 GraphCLIP 自己的目标函数（官方架构与损失、冻结文本塔）在固定种子生成的小型合成图池上预训练；
+  3. 用 ridge 读数把 768 维节点表示回归到**半径 2 的 collective influence** 分数，按该分数降序拆解。
+  于是它是一个"**用本库图重训 GraphCLIP 目标函数**"的基线，不是作者发布的 checkpoint；
+  这一点写进了产物元数据。
+- **成本**：训练 12 张图（n=100–200）×3 epoch ≈ 数分钟（GPU）；推理约 70 ms/节点
+  （每节点一个根子图前向），因此默认只在小图上跑。读数在训练池上的 R² ≈ 0.70。
+- **参数**：
+
+  | 参数 | 说明 |
+  |---|---|
+  | `model_path` | 产物路径，默认 `network_dismantling/GraphCLIP/checkpoints/graphclip_nd.pt`（git-ignored） |
+  | `device` | 默认自动检测 |
+
+```bash
+python scripts/train_graphclip.py                  # 只需跑一次
+```
+
+```python
+seq = dismantle(G, 'GraphCLIP', stop_condition=10)
+```
+
+---
+
 ## 5. 结果文件说明
 
 ### 5.1 重复实验结果
@@ -393,6 +539,10 @@ solution, time_cost = dqn.EvaluateRealData(G, stepRatio=0.01)
 | 方法 | 所需环境 | 原因 |
 |------|---------|------|
 | degree, CI_L2, CoreHD, GND, EI, entanglement, vertex_entanglement, GDM, GDM+R | `kanResilience` | Python 3.10 + PyTorch 2.3 |
+| MIND | `kanResilience` + `igraph` + `torch_scatter` | 官方 `DismantleEnv` 用 igraph 作容器 |
+| TAD | 任意（`numpy`/`scipy` 即可） | 纯稀疏线性代数 |
+| GraphCLIP | `kanResilience` + `torch_geometric`（训练另需 `transformers`） | GPS 编码器；推理不加载文本塔 |
+| AutoSND | `kanResilience` + LLM API | 候选程序在子进程中执行 |
 | FINDER | `finder_tf` | Python 3.7 + TensorFlow 1.15 |
 
 **无法跨环境 import**。FINDER 的 `.ckpt` 权重格式为 TF 1.x 专有，无法加载到 PyTorch 中。
@@ -408,6 +558,10 @@ solution, time_cost = dqn.EvaluateRealData(G, stepRatio=0.01)
 | CoreHD | ✅ | ✅ | ✅ | ER 上优于 BA |
 | GDM/GDM+R | ✅ | ✅ | ✅ | 需 PyTorch |
 | FINDER | ✅ | ✅ | ✅ | 需 TF 1.x |
+| MIND | ✅ | ✅ | ✅ | 官方策略自停于 10%·n，余下按度补齐 |
+| TAD | ✅ | ✅ | ✅ | 有向图才有意义；无向图退化为度排序 |
+| GraphCLIP | ⚠️ | ⚠️ | ❌ | 约 70 ms/节点（每节点一个根子图前向） |
+| AutoSND | ✅ | ✅ | ✅ | 每次调用重新 LLM 搜索，成本最高 |
 | degree | ✅ | ✅ | ✅ | 最快但效果一般 |
 
 ### 6.3 常见错误
@@ -416,6 +570,10 @@ solution, time_cost = dqn.EvaluateRealData(G, stepRatio=0.01)
 |------|------|------|
 | `CI.exe not found` | MinGW 未编译或文件被移动 | 确认 `network_dismantling/CI/CI.exe` 存在 |
 | `ModuleNotFoundError: torch` | 未激活 `kanResilience` | `conda activate kanResilience` |
+| `ModuleNotFoundError: igraph` / `torch_scatter` | MIND 依赖缺失 | `pip install igraph torch-scatter -f https://data.pyg.org/whl/...` |
+| MIND 候选 `freeze_support` / 递归 `main` | AutoSND/MIND 的子进程 spawn | 把调用放进 `if __name__ == "__main__":` |
+| `GraphCLIP artifact not found` | 未生成读数产物 | `python scripts/train_graphclip.py` |
+| `LLM request failed` | 未设置 AutoSND 环境变量 | 配置 `AUTOSND_API_URL/KEY/MODEL` |
 | `tf.sparse_placeholder` 警告 | TF 1.x API 已弃用 | 可忽略，不影响运行 |
 | FINDER `Key Variable_X not found` | 多次创建 `FINDER_Pure` 实例 | 只创建一个实例并复用 |
 | GDM 模型路径错误 | `gdm_nx_best.pth` 不存在 | 确认路径 `network_dismantling/GDM/models_newpg/` |
@@ -423,7 +581,7 @@ solution, time_cost = dqn.EvaluateRealData(G, stepRatio=0.01)
 ### 6.4 图输入要求
 
 - 统一接口接受任意 `networkx.Graph`
-- 有向图会自动转为无向图
+- 有向图默认转为无向图；**TAD** 例外，保留方向（见 §4.12）
 - 自环和重边会自动去除
 - 节点 ID 可为任意可哈希类型（字符串、整数等），内部会自动重编号
 
@@ -438,7 +596,7 @@ from network_dismantling.unified_interface import dismantle, METHOD_REGISTRY
 G = nx.barabasi_albert_graph(100, 4, seed=42)
 
 # 所有 kanResilience 环境方法
-methods = list(METHOD_REGISTRY.keys())  # 20 个方法
+methods = list(METHOD_REGISTRY.keys())  # 24 个方法
 for method in methods:
     seq = dismantle(G, method, stop_condition=10)
     print(f"{method}: removed {len(seq)} nodes")
@@ -460,8 +618,12 @@ for method in methods:
 | GDM | Fan et al., *PNAS* 2020 |
 | FINDER | Fan et al., *NeurIPS* 2020 |
 | Entanglement | 信息论网络鲁棒性系列工作 |
+| **MIND** | Tian et al., *AAAI* 2026 (oral), arXiv:2508.00706 |
+| **TAD** | Liu et al., *Nature Communications* 17, 7866 (2026), doi:10.1038/s41467-026-74467-1 |
+| **AutoSND** | Hu et al., arXiv:2608.03653 (2026) |
+| **GraphCLIP** | Zhu et al., *WWW* 2025 |
 
 ---
 
-*文档生成时间：2026-05-21*  
-*项目版本：v3-dismantling*
+*文档生成时间：2026-11-26（2026 新增算法见 `docs/LATEST_METHODS_2026.md`）*  
+*项目版本：v4-dismantling*

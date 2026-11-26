@@ -7,7 +7,7 @@
 
 ---
 
-## ✅ 已支持的算法（共 18 个）
+## ✅ 已注册到统一接口的算法（24 个）
 
 | 类别 | 方法名 | 实现方式 |
 |------|--------|----------|
@@ -15,11 +15,26 @@
 | **暴力搜索** | `brute_force` | 小网络枚举 |
 | **纠缠类** | `entanglement_small`, `entanglement_mid`, `entanglement_large` | networkx 谱计算 |
 | **顶点纠缠** | `vertex_entanglement` | numpy 谱计算 |
-| **集体影响** | `CI_L1`, `CI_L2`, `CI_L3` | mingw64 编译 `CI.exe` + subprocess |
-| **CoreHD** | `CoreHD` | ✅ **Python 重构**（2-core + tree breaking + 贪心回插） |
-| **GND** | `GND` | ✅ **Python 重构**（谱二分 + 割边顶点覆盖） |
-| **EGND** | `EGND` | ✅ **Python 重构**（多次 GND 取最优） |
-| **EI** | `EI_s1`, `EI_s2` | ✅ **Python 重构**（Newman-Ziff DSU + 贪心选择） |
+| **集体影响** | `CI_L1`, `CI_L2`, `CI_L3` | 需要 mingw64 编译的 `CI.exe`（**未随仓库分发**，见下） |
+| **CoreHD** | `CoreHD` | ✅ Python 重构（2-core + tree breaking + 贪心回插） |
+| **GND / EGND** | `GND`, `EGND` | ✅ Python 重构（谱二分 + 割边顶点覆盖） |
+| **EI** | `EI_s1`, `EI_s2` | ✅ Python 重构（Newman-Ziff DSU + 贪心选择） |
+| **GDM / GDM+R** | `GDM`, `GDM+R` | ✅ networkx 重实现；权重 `models_newpg/` **git-ignored**，需另行准备 |
+| **MIND**（AAAI-26） | `MIND` | ✅ 官方源码 + 发布 checkpoint（随库分发） |
+| **TAD**（Nat. Commun. 2026） | `TAD` | ✅ 本库重实现，与官方曲线逐点一致 |
+| **AutoSND**（2026） | `AutoSND` | ✅ 官方源码；需 LLM API |
+| **GraphCLIP**（WWW 2025） | `GraphCLIP` | ✅ 官方模型 + 本库自训练读数（`scripts/train_graphclip.py`） |
+
+---
+
+## ⚠️ 需要额外准备才能运行的已注册方法
+
+| 方法 | 缺什么 | 怎么办 |
+|------|--------|--------|
+| `CI_L1/L2/L3` | `network_dismantling/CI/CI.exe`（`.exe` 被 `.gitignore` 排除） | 用 mingw64 编译 `CI/` 下的源码，或从作者仓库获取 |
+| `GDM`, `GDM+R` | `network_dismantling/GDM/models_newpg/gdm_nx_best.pth` | 从 GDM 发布页下载权重；模块导入已改为懒加载，缺权重不再影响其它方法 |
+| `GraphCLIP` | `network_dismantling/GraphCLIP/checkpoints/graphclip_nd.pt`（~490 MB，git-ignored） | `python scripts/train_graphclip.py` |
+| `AutoSND` | `AUTOSND_API_URL/KEY/MODEL` | 配置 OpenAI 兼容接口；Windows 下须在 `if __name__ == "__main__":` 内调用 |
 
 ---
 
@@ -27,25 +42,28 @@
 
 | 算法 | 原因 |
 |------|------|
-| **decycler** (Min-Sum + BP) | 算法基于 Reinforced Max-Sum Belief Propagation，涉及大量迭代消息传递。纯 Python 实现**功能可行但性能极差**（比 C++/OpenMP 慢 2~3 个数量级）。如需使用，建议：① 安装 Boost 后用 mingw64 编译原 C++ 代码；② 或仅用于 <1000 节点的小网络并配合 Numba 加速。 |
-| **GDM / CoreGDM** | ① 深度绑定 `graph_tool`；② 仓库中**缺少预训练 PyTorch 权重**（`models_newpg/` 为空）。 |
-| **FINDER_ND** | 依赖 TensorFlow 1.x，Python 3.10 无法安装。建议单独创建 Python 3.7 + TF1.x 环境。 |
+| **FINDER_ND** | 依赖 TensorFlow 1.x，Python 3.10 无法安装。已有独立的 Python 3.7 + TF1.x 环境方案（见 `docs/README.md` §4.10）。 |
+| **NIRM** | 上游 PR 已 vendor 源码与权重，`integration_adapters.nirm_order` 可用，但**未注册**进 `METHOD_REGISTRY`；其论文不在本轮"2026 顶刊顶会"范围内，留作后续。 |
+| **decycler** (Min-Sum + BP) | 官方为 C++/Boost；纯 Python 实现功能可行但慢 2–3 个数量级。 |
+| **MultiDismantler** (Nat. Mach. Intell. 2025) | 面向多层/相互依赖网络；本库为单层图。 |
 
 ---
 
 ## 使用方式
 
 ```python
-from network_dismantling.unified_interface import dismantle
+from network_dismantling.unified_interface import dismantle, METHOD_REGISTRY
 import networkx as nx
 
-G = nx.barabasi_albert_graph(100, 3, seed=42)
+print(sorted(METHOD_REGISTRY))          # 24 个方法
 
-# 任意已支持的方法
+G = nx.barabasi_albert_graph(200, 3, seed=42)
+
 seq = dismantle(G, method="CoreHD", stop_condition=5)
-seq = dismantle(G, method="GND", stop_condition=5)
-seq = dismantle(G, method="EGND", stop_condition=5, runs=10)
-seq = dismantle(G, method="EI_s2", stop_condition=5)
+seq = dismantle(G, method="MIND", stop_condition=5)                    # AAAI-26
+seq = dismantle(G, method="TAD", stop_condition=5)                     # Nat. Commun. 2026
+seq = dismantle(G, method="GraphCLIP", stop_condition=5)               # WWW 2025
+seq = dismantle(G, method="AutoSND", stop_condition=5)                 # 需 LLM API
 ```
 
-所有方法统一返回 `List[int]`，长度为 |V|，按拆解优先级排序。
+所有方法统一返回 `List[int]`：长度为 |V|、按拆解优先级排序的完整排列。

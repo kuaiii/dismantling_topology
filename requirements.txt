@@ -1,4 +1,5 @@
-# Windows / Linux, Python 3.10-3.12, CPU. Python 3.11 is the tested interpreter.
+# Windows / Linux, Python 3.10-3.12. Python 3.11 is the tested interpreter.
+# CPU wheels by default; swap the last four lines for the cu121 build to use a GPU.
 --extra-index-url https://download.pytorch.org/whl/cpu
 --find-links https://data.pyg.org/whl/torch-2.3.0+cpu.html
 --only-binary=:all:
@@ -12,3 +13,11 @@ torch==2.3.0+cpu
 torch-geometric==2.7.0
 torch-scatter==2.1.2+pt23cpu
 torch-sparse==0.6.18+pt23cpu
+
+# Optional, only for specific methods:
+#   MIND      -> igraph (its official DismantleEnv uses igraph as the graph container)
+#   GraphCLIP -> transformers (frozen MiniLM text tower, TRAINING only; inference
+#                loads the graph encoder from the saved artifact)
+# transformers must stay <=4.46 on torch 2.3 (5.x requires torch >= 2.4).
+# igraph==1.0.0
+# transformers==4.46.3

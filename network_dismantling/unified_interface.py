@@ -13,6 +13,10 @@ logger = logging.getLogger(__name__)
 
 METHOD_REGISTRY: Dict[str, Callable] = {}
 
+# Methods that consume the original link direction (the graph is standardized as a
+# DiGraph instead of being projected onto an undirected graph).
+DIRECTED_METHODS = {"TAD"}
+
 
 def register_method(name: str):
     """Decorator to register a dismantling method."""
@@ -22,16 +26,20 @@ def register_method(name: str):
     return decorator
 
 
-def _standardize_graph(G: nx.Graph) -> nx.Graph:
+def _standardize_graph(G: nx.Graph, keep_directed: bool = False) -> nx.Graph:
     """
     Standardize a networkx graph for dismantling:
-    - Convert to undirected simple graph (no self-loops, no parallel edges)
+    - Convert to simple graph (no self-loops, no parallel edges); direction is
+      kept only for the methods registered in ``DIRECTED_METHODS``
     - Relabel nodes to consecutive integers starting from 0
-    - Returns the standardized graph and the mapping (new -> old)
+    - Returns the standardized graph, with the reverse mapping on ``graph["_reverse_mapping"]``
     """
-    if G.is_directed():
-        G = G.to_undirected()
-    G = nx.Graph(G)  # remove parallel edges
+    if keep_directed:
+        G = nx.DiGraph(G) if G.is_directed() else nx.Graph(G)
+    else:
+        if G.is_directed():
+            G = G.to_undirected()
+        G = nx.Graph(G)  # remove parallel edges
     G.remove_edges_from(nx.selfloop_edges(G))
     
     # Relabel to consecutive integers 0..n-1
@@ -77,7 +85,7 @@ def dismantle(G: nx.Graph, method: str, stop_condition: Optional[int] = None, **
         raise ValueError(f"Unknown method '{method}'. Available: {list(METHOD_REGISTRY.keys())}")
     
     # Standardize graph
-    G_std = _standardize_graph(G)
+    G_std = _standardize_graph(G, keep_directed=method in DIRECTED_METHODS)
     reverse_mapping = G_std.graph["_reverse_mapping"]
     n = G_std.number_of_nodes()
     
@@ -372,7 +380,12 @@ def _vertex_entanglement_dismantler(G: nx.Graph, stop_condition: int, **kwargs) 
 # ---------------------------------------------------------------------------
 # GDM (Graph Dismantling Machine) - networkx reimplementation
 # ---------------------------------------------------------------------------
-from network_dismantling.GDM.predictors_nx import gdm_dismantle_from_path
+# Imported lazily: network_dismantling/GDM/models* is git-ignored (the weights are
+# not shipped), and a missing weights folder used to make this whole module
+# unimportable.
+def _gdm_import():
+    from network_dismantling.GDM.predictors_nx import gdm_dismantle_from_path
+    return gdm_dismantle_from_path
 
 
 @register_method("GDM")
@@ -383,7 +396,7 @@ def _gdm_dismantler(G: nx.Graph, stop_condition: int, **kwargs) -> List[int]:
     """
     model_path = kwargs.get("model_path", "network_dismantling/GDM/models_newpg/gdm_nx_best.pth")
     device = kwargs.get("device", "cuda" if __import__("torch").cuda.is_available() else "cpu")
-    seq = gdm_dismantle_from_path(G, model_path, stop_condition, device=device)
+    seq = _gdm_import()(G, model_path, stop_condition, device=device)
     return _fill_remaining(G, seq)
 
 
@@ -395,5 +408,85 @@ def _gdm_reinsertion_dismantler(G: nx.Graph, stop_condition: int, **kwargs) -> L
     """
     model_path = kwargs.get("model_path", "network_dismantling/GDM/models_newpg/gdm_nx_best.pth")
     device = kwargs.get("device", "cuda" if __import__("torch").cuda.is_available() else "cpu")
-    seq = gdm_dismantle_from_path(G, model_path, stop_condition, device=device, use_reinsertion=True)
+    seq = _gdm_import()(G, model_path, stop_condition, device=device, use_reinsertion=True)
+    return _fill_remaining(G, seq)
+
+
+# ---------------------------------------------------------------------------
+# TAD — Trophic-Analysis-based Dismantling (Nature Communications 2026)
+# ---------------------------------------------------------------------------
+from network_dismantling.TAD.tad_nx import tad_dismantle
+
+
+@register_method("TAD")
+def _tad_dismantler(G: nx.Graph, stop_condition: int, orientation: str = None,
+                    target: str = "lcc", seed: int = 0, **kwargs) -> List[int]:
+    """
+    Remove nodes in descending network-incoherence (NI) centrality.
+
+    Directed input is used as is. Undirected input gets a fixed-seed random
+    orientation (``orientation="random"``, the default) because NI centrality is
+    identically zero on symmetric links; ``orientation="bidirected"`` reproduces
+    that degenerate case. ``target="gscc"`` switches the stopping measure to the
+    giant strongly connected component (the paper's own target).
+    """
+    seq = tad_dismantle(G, stop_condition=stop_condition, target=target,
+                        orientation=orientation, seed=seed)
+    return _fill_remaining(G, seq)
+
+
+# ---------------------------------------------------------------------------
+# MIND — Message Iteration Network Dismantler (AAAI 2026, oral)
+# ---------------------------------------------------------------------------
+from network_dismantling.MIND.mind_nx import mind_dismantle
+
+
+@register_method("MIND")
+def _mind_dismantler(G: nx.Graph, stop_condition: int, model_path: str = None,
+                     device: str = None, verbose: bool = False, **kwargs) -> List[int]:
+    """Reinforcement-learned dismantler; needs torch + torch_scatter + igraph.
+
+    The released checkpoint stops on its own at LCC < 10% of n, so the remaining
+    nodes are appended by degree (the library-wide convention).
+    """
+    seq = mind_dismantle(G, stop_condition=stop_condition, model_path=model_path,
+                         device=device, verbose=verbose)
+    return _fill_remaining(G, seq)
+
+
+# ---------------------------------------------------------------------------
+# AutoSND — LLM-driven automated heuristic discovery (2026)
+# ---------------------------------------------------------------------------
+@register_method("AutoSND")
+def _autosnd_dismantler(G: nx.Graph, stop_condition: int, selection: str = "quality",
+                        **kwargs) -> List[int]:
+    """Run the three-stage LLM tree search and execute the selected heuristic.
+
+    Needs ``AUTOSND_API_URL`` / ``AUTOSND_API_KEY`` / ``AUTOSND_MODEL`` (or a
+    ready-made ``llm_client=``); every call performs a fresh search.
+    """
+    from network_dismantling.integration_adapters import autosnd_search_order
+
+    seq = autosnd_search_order(G, stop_condition=stop_condition,
+                               selection=selection, **kwargs)
+    return _fill_remaining(G, seq)
+
+
+# ---------------------------------------------------------------------------
+# GraphCLIP — text-attributed graph foundation model (WWW 2025)
+# ---------------------------------------------------------------------------
+from network_dismantling.GraphCLIP.graphclip_nx import graphclip_dismantle
+
+
+@register_method("GraphCLIP")
+def _graphclip_dismantler(G: nx.Graph, stop_condition: int, model_path: str = None,
+                          device: str = None, **kwargs) -> List[int]:
+    """Large-model (graph foundation model) read-out; needs a pretrained artifact.
+
+    Build it once with ``python scripts/train_graphclip.py``; the released
+    GraphCLIP checkpoint carries no intervention head, so this method uses
+    GraphCLIP's objective retrained on the library's own graphs.
+    """
+    seq = graphclip_dismantle(G, stop_condition=stop_condition,
+                              model_path=model_path, device=device)
     return _fill_remaining(G, seq)

@@ -123,6 +123,7 @@ network_dismantling/vertex_entanglement/reinsertion/reinsertion
 
 # Results and experiments (do not track)
 results/
+runs/
 
 # Tests (do not track)
 tests/
@@ -137,3 +138,8 @@ network_dismantling/multiscale_entanglement/reinsertion/
 network_dismantling/vertex_entanglement/reinsertion/
 network_dismantling/FINDER_ND/models/
 network_dismantling/FINDER_ND/src/
+
+# GraphCLIP read-out artifact (~490 MB; rebuild with `python scripts/train_graphclip.py`)
+network_dismantling/GraphCLIP/checkpoints/*.pt
+network_dismantling/GraphCLIP/checkpoints/*.pth
+network_dismantling/GraphCLIP/checkpoints/*.ckpt
