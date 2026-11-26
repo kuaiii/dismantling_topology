@@ -77,13 +77,12 @@ _UNDIRECTED_WARNED = False
 # helpers
 # ---------------------------------------------------------------------------
 def _prepare(G: nx.Graph) -> nx.DiGraph:
-    """DiGraph copy with self-loops dropped; a DiGraph passes through unchanged."""
-    if G.is_directed():
-        D = nx.DiGraph(G)
-    elif G.is_multigraph():
-        D = nx.DiGraph(G)
-    else:
-        D = nx.DiGraph(G)
+    """DiGraph view of the input with self-loops dropped.
+
+    ``nx.DiGraph(G)`` keeps each undirected edge once in the given orientation and
+    collapses multi-edges, so callers always see a simple directed graph.
+    """
+    D = nx.DiGraph(G)
     D.remove_edges_from(nx.selfloop_edges(D))
     return D
 
