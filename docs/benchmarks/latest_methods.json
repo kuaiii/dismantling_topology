@@ -2,7 +2,9 @@
   "rem_num": {
     "MIND": 61.5,
     "CoreHD": 63.333333,
+    "EI_s1": 49.75,
     "pagerank": 77.375,
+    "EI_s2": 84.25,
     "degree": 90.5,
     "TAD": 109.25,
     "GraphCLIP": 99.625,
@@ -11,19 +13,23 @@
   "r_auc": {
     "MIND": 0.191805,
     "CoreHD": 0.211132,
+    "EI_s1": 0.212113,
     "pagerank": 0.22424,
+    "EI_s2": 0.225629,
     "degree": 0.250737,
     "TAD": 0.30119,
     "GraphCLIP": 0.319737,
     "random": 0.378699
   },
   "time_s": {
-    "MIND": 1.384934,
-    "CoreHD": 0.11439,
-    "pagerank": 0.022656,
-    "degree": 0.021571,
-    "TAD": 0.036478,
-    "GraphCLIP": 0.962626,
-    "random": 0.026756
+    "MIND": 2.193506,
+    "CoreHD": 0.121878,
+    "EI_s1": 0.122274,
+    "pagerank": 0.026173,
+    "EI_s2": 0.072322,
+    "degree": 0.023187,
+    "TAD": 0.038228,
+    "GraphCLIP": 1.856641,
+    "random": 0.028573
   }
 }

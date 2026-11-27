@@ -36,10 +36,10 @@ DATASET = Path(__file__).resolve().parents[1] / "dataset"
 REAL_ROOT = DATASET / "data" / "raw" / "train"
 REAL_NAMES = ("Aarnet", "Abilene", "Geant2012", "AttMpls", "Aconet", "Agis")
 
-# EI_* and GND are left out of the defaults: in this implementation EI recomputes a
-# DSU-based candidate scan per removal and takes minutes on a 200-node graph, and GND
-# can stall on dense real topologies. Pass them explicitly with --methods if needed.
-BASELINES = ["degree", "pagerank", "CoreHD", "random"]
+# GND is left out of the defaults: it can stall on dense real topologies. Pass it
+# explicitly with --methods if needed. EI_* are in the table: since the effective-degree
+# fix (docs/README.md §4.6) they finish in well under a second at n=500.
+BASELINES = ["degree", "pagerank", "CoreHD", "EI_s1", "EI_s2", "random"]
 LATEST = ["TAD", "MIND", "GraphCLIP"]
 STOCHASTIC = {"random", "EGND", "EI_s1", "EI_s2", "CoreHD", "GND"}
 

@@ -32,10 +32,7 @@ EXPECTED_UNAVAILABLE = {
 }
 
 # Skipped by default because they do not finish in a smoke-test budget.
-DEFAULT_SKIP = {
-    "EI_s1": "EI implementation did not finish in 180 s even at n=30 (cc. docs)",
-    "EI_s2": "EI implementation did not finish in 180 s even at n=30 (cc. docs)",
-}
+DEFAULT_SKIP = {}
 
 # Per-method kwargs that keep the smoke test inside its budget.
 METHOD_KWARGS = {

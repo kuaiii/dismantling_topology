@@ -262,16 +262,37 @@ seq = dismantle(G, 'EGND', stop_condition=10, runs=10, seed=42)
 
 ### 4.6 EI：`EI_s1`, `EI_s2`
 
-- **原理**：Explosive Immunization，基于"有效度数"（effective degree）的贪心策略
-  - 将节点按有效度数排序
-  - 用并查集（DSU）高效追踪连通分量变化
-  - 贪心移除使 LCC 下降最快的节点
-- **实现**：纯 Python/networkx，去除了原 graph_tool 依赖
-- **复杂度**：`O(n α(n))`，DSU 优化后接近线性
+- **出处**：Clusella, Grassberger, Pérez-Reche, Politi, *Immunization and Targeted
+  Destruction of Networks using Explosive Percolation*, Phys. Rev. Lett. 117, 208301 (2016)。
+- **原理**（对齐官方 `Library/exploimmun.c`）：
+  1. **有效度**：节点统计其当前有效度 ≤ `eff_thr=6` 且度 > 1 的邻居数；按作者写法
+     **原地**（Gauss-Seidel）反复扫描到收敛；
+  2. **长大保留集 S**：从空集开始，每步从 V\S 抽 `min(kk, |V\S|)` 个候选，用 σ 核函数打分
+     （越低越优），把最优节点并入 S。σ=1：`eff(u) + Σ(√s−1)`；σ=2：`k + c2/n`
+     （k = 候选邻居落在 S 中的不同分量数，c2 = 其中第二大分量规模）；
+  3. 若并入后 LCC(S) > `stop_condition` 就停止 —— LCC(S) 对 S 单调，后续并入不可能再回到阈值内；
+  4. **拆解集 = V \ S**：删掉它，残图恰为 S，其 LCC ≤ 阈值。
+- **顺序**：EI 本质是集合型方法（官方程序只输出集合）。本实现对 V\S 用 EI 核函数排序——
+  最能把 S 的分量连起来的连接型节点先删，使中间轨迹更平滑，集合本身不变。
+- **实现**：纯 Python/networkx（无 graph_tool）。保留集只增不减，故用并查集维护其分量，
+  等价于官方的 Newman–Ziff 记账但更省。
+- **复杂度**：`O(|S|·kk·d̄ + n·α(n))`；n=500 约 0.4–0.6 s，n=200 约 0.05–0.1 s。
 - **参数**：
-  - `sigma`：已在方法名中固定（s1→σ=1, s2→σ=2）
-  - `kk=1000`：迭代次数参数
-  - `seed`：随机种子
+
+  | 参数 | 说明 |
+  |---|---|
+  | `sigma` | 已在方法名中固定（s1→σ=1, s2→σ=2） |
+  | `kk=1000` | 每步候选节点数 |
+  | `eff_thr=6` | 有效度的度阈值（作者固定为 6） |
+  | `seed` | 候选抽样种子 |
+
+- **修复记录（2026-11）**：旧实现的收敛循环用 Jacobi 更新（每轮写入新数组再与上一轮比较），
+  在 BA(30,2) 上出现周期 2 振荡（第 1 轮的状态在第 3 轮重现），`while` 永不退出 ——
+  这就是 EI 在任何图上都挂死的原因（n=30 也跑不完）。同时旧实现把结果重排成
+  "补集按度降序"，丢掉了方法自身的决策。现按官方"原地更新 + 前向构建保留集"重写；
+  **修复前得到的 EI 数值不能再用**。
+- **注意**：论文中 σ=2 是在 σ=1 到达阈值后的**第二阶段**；本库把 `EI_s2` 作为独立方法从头运行，
+  因此单独跑通常弱于 `EI_s1`（见 `docs/LATEST_METHODS_2026.md` §5 对照表）。
 
 ```python
 seq = dismantle(G, 'EI_s1', stop_condition=10, seed=42)
@@ -588,6 +609,7 @@ seq = dismantle(G, 'NIRM', stop_condition=10)
 | GND | ✅ | ⚠️ 慢 | ❌ 极慢 | BA-1000 需 15+s |
 | CI_L2 | ✅ | ✅ | ✅ | 综合最优 |
 | CoreHD | ✅ | ✅ | ✅ | ER 上优于 BA |
+| EI_s1/EI_s2 | ✅ | ✅ | ✅ | 集合型；n=500 约 0.5 s |
 | GDM/GDM+R | ✅ | ✅ | ✅ | 需 PyTorch |
 | FINDER | ✅ | ✅ | ✅ | 需 TF 1.x |
 | MIND | ✅ | ✅ | ✅ | 官方策略自停于 10%·n，余下按度补齐 |

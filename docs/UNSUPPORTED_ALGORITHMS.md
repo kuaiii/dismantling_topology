@@ -18,7 +18,7 @@
 | **集体影响** | `CI_L1`, `CI_L2`, `CI_L3` | 需要 mingw64 编译的 `CI.exe`（**未随仓库分发**，见下） |
 | **CoreHD** | `CoreHD` | ✅ Python 重构（2-core + tree breaking + 贪心回插） |
 | **GND / EGND** | `GND`, `EGND` | ✅ Python 重构（谱二分 + 割边顶点覆盖） |
-| **EI** | `EI_s1`, `EI_s2` | ✅ Python 重构（Newman-Ziff DSU + 贪心选择） |
+| **EI** | `EI_s1`, `EI_s2` | ✅ Python 重构（有效度 + 前向构建保留集 + DSU；2026-11 修复了不收敛的循环与结果重排） |
 | **GDM / GDM+R** | `GDM`, `GDM+R` | ✅ networkx 重实现；权重 `models_newpg/` **git-ignored**，需另行准备 |
 | **NIRM**（CIKM 2022） | `NIRM` | ✅ 官方源码 + 发布 checkpoint（24 KB，随库分发） |
 | **MIND**（AAAI-26） | `MIND` | ✅ 官方源码 + 发布 checkpoint（随库分发） |
