@@ -92,7 +92,7 @@ pip install "protobuf<3.20" --force-reinstall
 
 | 依赖 | 说明 | 状态 |
 |------|------|------|
-| `CI.exe` | MinGW 编译的 Collective Influence 可执行文件 | 已编译，位于 `network_dismantling/CI/CI.exe` |
+| `CI.exe` | MinGW 编译的 Collective Influence 可执行文件 | 源码随仓库（`CI_HEAP.c`），用 `python scripts/build_ci.py` 编译；二进制被 `.gitignore` 的 `*.exe` 排除 |
 | `graph_tool` | 原 FINDER 代码依赖 | ❌ Windows 不可用，已用纯 Python 替代 |
 | Cython/C++ | 原 FINDER 的 Cython 扩展 | ❌ Windows 编译失败，已用纯 Python 重写 |
 
@@ -198,7 +198,9 @@ seq = dismantle(G, 'brute_force', stop_condition=5, max_k=8)
 ### 4.3 Collective Influence：`CI_L1`, `CI_L2`, `CI_L3`
 
 - **原理**：`CI_ℓ(i) = (k_i - 1) Σ_{j∈∂B(i,ℓ)} (k_j - 1)`，考虑 ℓ-hop 邻居影响的节点重要性
-- **实现**：调用预编译的 `CI.exe`（MinGW 编译，Windows 原生）
+- **实现**：调用编译好的 `CI.exe`（`CI_HEAP.c`，MinGW/gcc 编译）。wrapper 在
+  `network_dismantling/CI/` 下建临时目录（避免系统临时目录不可写时 `CI.exe` 静默写出空文件），
+  并校验输出非空——旧版遇到空输出会静默退化成"按度补齐"。
 - **复杂度**：取决于 `ℓ` 和网络结构，通常 `O(n · d^ℓ)`
 - **参数**：
   - `l`：已在方法名中固定（L1=1, L2=2, L3=3）
@@ -654,7 +656,7 @@ seq = dismantle(G, 'NIRM', stop_condition=10)
 
 | 错误 | 原因 | 解决 |
 |------|------|------|
-| `CI.exe not found` | MinGW 未编译或文件被移动 | 确认 `network_dismantling/CI/CI.exe` 存在 |
+| `CI.exe not found` | 二进制未编译（被 `.gitignore` 的 `*.exe` 排除） | `python scripts/build_ci.py` |
 | `ModuleNotFoundError: torch` | 未激活 `kanResilience` | `conda activate kanResilience` |
 | `ModuleNotFoundError: igraph` / `torch_scatter` | MIND 依赖缺失 | `pip install igraph torch-scatter -f https://data.pyg.org/whl/...` |
 | MIND 候选 `freeze_support` / 递归 `main` | AutoSND/MIND 的子进程 spawn | 把调用放进 `if __name__ == "__main__":` |

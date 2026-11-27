@@ -15,7 +15,7 @@
 | **暴力搜索** | `brute_force` | 小网络枚举 |
 | **纠缠类** | `entanglement_small`, `entanglement_mid`, `entanglement_large` | networkx 谱计算 |
 | **顶点纠缠** | `vertex_entanglement` | numpy 谱计算 |
-| **集体影响** | `CI_L1`, `CI_L2`, `CI_L3` | 需要 mingw64 编译的 `CI.exe`（**未随仓库分发**，见下） |
+| **集体影响** | `CI_L1`, `CI_L2`, `CI_L3` | 源码 `CI_HEAP.c` 随仓库；用 `python scripts/build_ci.py` 编译 `CI.exe`（二进制被 `*.exe` 规则排除） |
 | **CoreHD** | `CoreHD` | ✅ Python 重构（2-core + tree breaking + 贪心回插） |
 | **GND / EGND** | `GND`, `EGND` | ✅ Python 重构（谱二分 + 割边顶点覆盖；2026-11 把覆盖改为堆式贪心，n=1000 从卡死降到 0.3 s） |
 | **EI** | `EI_s1`, `EI_s2` | ✅ Python 重构（有效度 + 前向构建保留集 + DSU；2026-11 修复了不收敛的循环与结果重排） |
@@ -32,7 +32,7 @@
 
 | 方法 | 缺什么 | 怎么办 |
 |------|--------|--------|
-| `CI_L1/L2/L3` | `network_dismantling/CI/CI.exe`（`.exe` 被 `.gitignore` 排除） | 用 mingw64 编译 `CI/` 下的源码，或从作者仓库获取 |
+| `CI_L1/L2/L3` | `network_dismantling/CI/CI.exe`（二进制被 `.gitignore` 的 `*.exe` 排除） | `python scripts/build_ci.py`（源码 `CI_HEAP.c` 随仓库） |
 | `GDM`, `GDM+R` | `network_dismantling/GDM/models_newpg/gdm_nx_best.pth` | 从 GDM 发布页下载权重；模块导入已改为懒加载，缺权重不再影响其它方法 |
 | `GraphCLIP` | `network_dismantling/GraphCLIP/checkpoints/graphclip_nd.pt`（~490 MB，git-ignored） | `python scripts/train_graphclip.py` |
 | `AutoSND` | `AUTOSND_API_URL/KEY/MODEL` | 配置 OpenAI 兼容接口；Windows 下须在 `if __name__ == "__main__":` 内调用 |

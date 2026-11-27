@@ -270,6 +270,7 @@ seq = dismantle(G, "GraphCLIP", stop_condition=10)
 | **GND 性能修复** | `scripts/verify_methods.py` / `.tmp_gnd_check` | 旧实现稠密拓扑单轮数分钟（卡死）；现 BA-1000 0.26 s、ER-500 稠密 0.19 s |
 | **GND 与官方 C++ 一致** | `scripts/verify_gnd_against_cpp.py --boost E:\tools\boost_1_85_0`（MinGW + Boost 现场编译 `GND.cpp`） | BA100 1.03×、BA200 1.06×、BA500 1.09×、WS100 1.03×、ER120 1.24×、ER200 1.01×、Aarnet 1.00×、Geant2012 1.08×、Aconet 1.40×、Abilene 1.75×（官方该例停在 LCC 4 > 阈值 1）；9 张图平均 **1.17×** |
 | 接口完整性 | `scripts/verify_methods.py`（25 个方法） | 19 ok、6 个缺外部资产跳过、0 失败 |
+| **全量体检** | `scripts/audit_methods.py` | 25 个方法逐个实跑：**22 可用 / 3 缺资产 / 0 不可用**，结果写入 `docs/ALGORITHM_STATUS.md` |
 
 `AutoSND` 的真实效果需要 LLM API（本机未配置），因此**未**并入 §5 表；
 其调用路径已用 stub 验证到"能产出完整拆解序列"。
