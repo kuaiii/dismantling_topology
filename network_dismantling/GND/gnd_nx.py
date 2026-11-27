@@ -2,209 +2,209 @@
 GND – pure Python/networkx implementation.
 
 Reference:
-> Ren, X.-L., Gleinig, N., Helbing, D., Antulov-Fantulin, N. Generalized network dismantling. PNAS 116(14), 6554–6559 (2019). DOI: 10.1073/pnas.1806108116
-"""
-"""
-Pure Python/networkx implementation of Generalized Network Dismantling (GND).
-Based on the C++ code in GND.cpp.
+> Ren, X.-L., Gleinig, N., Helbing, D., Antulov-Fantulin, N. Generalized network
+> dismantling. PNAS 116(14), 6554–6559 (2019). DOI: 10.1073/pnas.1806108116
 
-Algorithm (per iteration):
+Algorithm (per iteration), following ``GND.cpp``:
   1. Extract the GCC.
-  2. Compute the Fiedler vector via power iteration on the graph Laplacian.
-  3. Split GCC into two clusters by the sign of the eigenvector.
-  4. Build cut-edge subgraph (edges crossing the sign boundary).
-  5. Greedy vertex cover on cut edges.
-  6. Remove cover nodes.
-  7. Repeat until GCC size <= stop_condition.
+  2. Power-iterate the (shifted) graph Laplacian to get the Fiedler vector
+     (``remove_strategy=3``: ``d_max I − L``; ``remove_strategy=1``: the weighted
+     operator of ``multiplyByWeightLaplacian``).
+  3. Split the GCC by the sign of the vector.
+  4. Build the cut-edge subgraph (edges crossing the sign boundary).
+  5. Greedy vertex cover on the cut graph, ordering by ``degree / cut_degree``
+     (``vertex_cover`` in ``GND.cpp``).
+  6. Remove the cover and repeat until the GCC is ``<= stop_condition``.
+
+Performance (2026-11)
+--------------------
+The previous port rebuilt ``remaining_edges`` and recomputed every cover degree from
+scratch inside the vertex-cover loop — ``O(|E_cut| * |V_cover|)`` per removed node,
+i.e. cubic in the cut size. On a dense topology (a few thousand cut edges) a single
+iteration took many minutes, which is why GND appeared to hang on real graphs.
+
+The cover is now a genuine greedy pass on adjacency sets with a lazy heap keyed by
+``(degree / cut_degree, order)`` — the same selection rule as ``GND.cpp``'s
+``value[i] = degree[i] / degree_cover[i]`` with the first-strict-minimum tie-break —
+at ``O(|E_cut| log |V_cover|)``. The per-iteration GCC adjacency is also built once
+and shared by the sign-flip and cut-edge steps instead of being rebuilt per node.
 """
-from typing import List, Tuple
+
+import heapq
+from typing import Dict, List
+
 import networkx as nx
 import numpy as np
 from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import connected_components
+
+__all__ = ["gnd_dismantle"]
 
 
 def gnd_dismantle(G: nx.Graph, stop_condition: int, remove_strategy: int = 3,
                   maxiter: int = None, tol: float = 1e-6, seed: int = None) -> List[int]:
-    """
-    GND dismantler.
-    
+    """GND dismantler.
+
     Parameters
     ----------
     G : networkx.Graph
         Nodes must be 0..n-1.
     stop_condition : int
-        Target size for GCC.
+        Target size for the GCC.
     remove_strategy : int
         3 = unweighted (default), 1 = weighted.
     maxiter : int, optional
-        Max power iteration steps. Default: 30 * log(n) * sqrt(log(n))
+        Max power-iteration steps. Default: ``30 * log(n) * sqrt(log(n))``, like
+        ``GND.cpp`` (which uses a fixed count rather than a tolerance).
     tol : float
-        Convergence tolerance for power iteration.
+        Kept for API compatibility; ``GND.cpp`` iterates a fixed number of times, so
+        this value is not used.
     seed : int, optional
-        Random seed for power iteration initializer.
-    
+        Seed for the power-iteration initialiser.
+
     Returns
     -------
     List[int]
         Removal sequence.
     """
+    if remove_strategy not in (1, 3):
+        raise ValueError(f"Unknown remove_strategy: {remove_strategy}")
     rng = np.random.default_rng(seed)
     n = G.number_of_nodes()
     if maxiter is None:
         maxiter = int(30 * np.log(max(n, 2)) * np.sqrt(np.log(max(n, 2))))
-    
-    # Working graph
+
     H = G.copy()
-    removed = []
-    
+    removed: List[int] = []
+
     while True:
-        # Get GCC
         gcc_nodes = _get_gcc(H)
         if len(gcc_nodes) <= stop_condition:
             break
-        
-        # Relabel GCC to 0..m-1 for sparse matrix operations
+
         gcc_list = sorted(gcc_nodes)
         idx_map = {v: i for i, v in enumerate(gcc_list)}
         m = len(gcc_list)
-        
-        # Build adjacency matrix of GCC
+
+        # GCC adjacency, built once and reused by every step below.
+        gcc_adj: List[List[int]] = [[idx_map[u] for u in H.neighbors(v) if u in idx_map]
+                                    for v in gcc_list]
+
         row, col = [], []
-        for u in gcc_list:
-            for v in H.neighbors(u):
-                if v in idx_map:
-                    row.append(idx_map[u])
-                    col.append(idx_map[v])
-        data = np.ones(len(row), dtype=float)
-        A = csr_matrix((data, (row, col)), shape=(m, m))
-        
-        # Compute degree array
-        degrees = np.array(A.sum(axis=1)).flatten()
-        d_max = degrees.max()
-        
-        # Power iteration to get Fiedler vector
+        for i, neighbours in enumerate(gcc_adj):
+            for j in neighbours:
+                row.append(i)
+                col.append(j)
+        A = csr_matrix((np.ones(len(row), dtype=float), (row, col)), shape=(m, m))
+        degrees = np.asarray(A.sum(axis=1)).ravel()
+        d_max = float(degrees.max()) if m else 0.0
+
         if remove_strategy == 3:
-            # Unweighted: shifted Laplacian L_tilde = d_max * I - L
-            x = rng.normal(size=m)
-            x -= x.mean()
-            x /= np.linalg.norm(x)
+            x = rng.uniform(-1.0, 1.0, size=m)
             for _ in range(maxiter):
-                # y = (d_max * I - L) @ x = d_max * x - (D - A) @ x
+                # `GND.cpp` applies the shifted Laplacian twice per iteration and only
+                # then removes the mean / normalises, i.e. x <- normalise(L^2 x).
                 y = d_max * x - (degrees * x - A @ x)
-                y -= y.mean()
-                norm = np.linalg.norm(y)
-                if norm == 0:
+                z = d_max * y - (degrees * y - A @ y)
+                z -= z.mean()
+                norm = np.linalg.norm(z)
+                if not np.isfinite(norm) or norm < 1e-12:
                     break
-                y /= norm
-                if np.linalg.norm(x - y) < tol:
-                    x = y
-                    break
-                x = y
-            eigvec = x.copy()
-        elif remove_strategy == 1:
-            # Weighted: operator B = WA + AW - A
-            # y_i = (d_i - 1) * sum_j A_ij x_j + sum_j A_ij d_j x_j + (d_max - db_i) x_i
-            # where db_i = d_i*(d_i-1) + sum_{j in N(i)} d_j
-            db = degrees * (degrees - 1) + A @ degrees
-            x = rng.normal(size=m)
-            x -= x.mean()
-            x /= np.linalg.norm(x)
-            for _ in range(maxiter):
-                Ax = A @ x
-                y = (degrees - 1) * Ax + A @ (degrees * x) + (d_max - db) * x
-                y -= y.mean()
-                norm = np.linalg.norm(y)
-                if norm == 0:
-                    break
-                y /= norm
-                if np.linalg.norm(x - y) < tol:
-                    x = y
-                    break
-                x = y
-            eigvec = x.copy()
+                x = z / norm
         else:
-            raise ValueError(f"Unknown remove_strategy: {remove_strategy}")
-        
-        # Sign partition
+            db = degrees * (degrees - 1) + A @ degrees
+            x = rng.uniform(-1.0, 1.0, size=m)
+            for _ in range(maxiter):
+                y = (degrees - 1) * (A @ x) + A @ (degrees * x) + (d_max - db) * x
+                z = (degrees - 1) * (A @ y) + A @ (degrees * y) + (d_max - db) * y
+                z -= z.mean()
+                norm = np.linalg.norm(z)
+                if not np.isfinite(norm) or norm < 1e-12:
+                    break
+                x = z / norm
+        eigvec = x
+
+        # Sign partition, then flip nodes whose neighbourhood is entirely opposite.
         signs = np.sign(eigvec)
-        # Adjust: if a node is surrounded entirely by neighbors of opposite sign, flip it
         for _ in range(5):
             flipped = False
-            for v_idx in range(m):
-                v = gcc_list[v_idx]
-                neighbors = [idx_map[u] for u in H.neighbors(v) if u in idx_map]
-                if not neighbors:
+            for i in range(m):
+                neighbours = gcc_adj[i]
+                if not neighbours:
                     continue
-                neighbor_signs = signs[neighbors]
-                if len(neighbor_signs) > 0 and np.all(neighbor_signs != signs[v_idx]):
-                    signs[v_idx] = -signs[v_idx]
+                if np.all(signs[neighbours] != signs[i]):
+                    signs[i] = -signs[i]
                     flipped = True
             if not flipped:
                 break
-        
-        # Build cut-edge subgraph
-        cover_nodes = set()
-        cut_edges = []
-        for u in gcc_list:
-            for v in H.neighbors(u):
-                if v in idx_map and u < v:  # avoid duplicates
-                    if signs[idx_map[u]] != signs[idx_map[v]]:
-                        cut_edges.append((u, v))
-                        cover_nodes.add(u)
-                        cover_nodes.add(v)
-        
-        if not cut_edges:
-            # No cut edges: remove highest-degree node in GCC
+
+        # Cut-edge subgraph.
+        cut_neighbours: Dict[int, List[int]] = {}
+        for i in range(m):
+            for j in gcc_adj[i]:
+                if i < j and signs[i] != signs[j]:
+                    cut_neighbours.setdefault(i, []).append(j)
+                    cut_neighbours.setdefault(j, []).append(i)
+
+        if not cut_neighbours:
+            # Degenerate split: drop the highest-degree GCC node and continue.
             v = max(gcc_list, key=lambda u: H.degree(u))
             H.remove_node(v)
             removed.append(v)
             continue
-        
-        # Greedy vertex cover on cut edges
-        cover_set = set(cover_nodes)
-        cover_degrees = {u: sum(1 for e in cut_edges if u in e) for u in cover_set}
-        gcc_degrees = {u: H.degree(u) for u in cover_set}
-        
-        to_remove = []
-        remaining_edges = set(cut_edges)
-        
-        while remaining_edges:
-            # Pick node according to strategy
-            if remove_strategy == 3:
-                # Unweighted: argmax degree in cover graph -> remove largest-degree-first in original
-                # C++ vertex_cover picks min(1 / cover_degree), which is equivalent to max cover_degree
-                # But removal order is largest original degree first
-                best_u = max(cover_set, key=lambda u: gcc_degrees.get(u, 0))
-            else:
-                # Weighted: argmin( gcc_degree / cover_degree )
-                best_u = min(cover_set, key=lambda u: gcc_degrees.get(u, 1) / max(cover_degrees.get(u, 1), 1e-10))
-            
-            to_remove.append(best_u)
-            cover_set.remove(best_u)
-            
-            # Remove all edges incident to best_u
-            remaining_edges = {e for e in remaining_edges if best_u not in e}
-            # Update cover_degrees
-            for u in list(cover_degrees.keys()):
-                cover_degrees[u] = sum(1 for e in remaining_edges if u in e)
-            cover_degrees = {u: d for u, d in cover_degrees.items() if d > 0}
-            cover_set = {u for u in cover_set if cover_degrees.get(u, 0) > 0}
-        
-        # Remove nodes from H
-        # Strategy 3: remove largest current degree first
-        # Strategy 1: remove smallest current degree first
-        if remove_strategy == 3:
-            to_remove.sort(key=lambda u: H.degree(u), reverse=True)
-        else:
-            to_remove.sort(key=lambda u: H.degree(u))
-        
+
+        # `GND.cpp` passes `degree_one` (all ones) for strategy 3 and the GCC degrees
+        # for strategy 1, and always minimises weight / cut_degree.
+        weights = np.ones(m, dtype=float) if remove_strategy == 3 else degrees
+        cover_order = _greedy_vertex_cover(cut_neighbours, weights)
+        to_remove = [gcc_list[i] for i in cover_order]
+
+        # Strategy 3 removes the largest current degree first, strategy 1 the smallest.
+        to_remove.sort(key=lambda u: H.degree(u), reverse=(remove_strategy == 3))
         for u in to_remove:
             if u in H:
                 H.remove_node(u)
                 removed.append(u)
-    
+
     return removed
+
+
+def _greedy_vertex_cover(cut_neighbours: Dict[int, List[int]],
+                         weights: np.ndarray) -> List[int]:
+    """``GND.cpp``'s greedy cover: repeatedly take ``argmin weight / cut_degree``.
+
+    Strategy 3 passes all-ones weights, so that rule reduces to "take the node covering
+    the most remaining cut edges"; strategy 1 passes the GCC degrees. Ties keep the
+    first strict minimum in ascending node order, like the C++ loop.
+    Returns the cover nodes in removal order.
+
+    Heap entries carry the cover degree they were pushed with, so an entry whose node
+    has since lost neighbours is recognised as stale and rescheduled — comparing the
+    key alone would accept outdated (smaller) keys.
+    """
+    adjacency = {i: set(neighbours) for i, neighbours in cut_neighbours.items()}
+    cover_degree = {i: len(adjacency[i]) for i in adjacency}
+    heap = [(float(weights[i]) / cover_degree[i], i, i, cover_degree[i])
+            for i in adjacency]
+    heapq.heapify(heap)
+
+    covered: List[int] = []
+    alive = set(adjacency)
+    while heap and alive:
+        _value, _order, u, degree_at_push = heapq.heappop(heap)
+        if u not in alive or cover_degree[u] != degree_at_push:
+            continue
+        covered.append(u)
+        alive.discard(u)
+        for v in adjacency[u]:
+            if v in alive:
+                adjacency[v].discard(u)
+                cover_degree[v] -= 1
+                if cover_degree[v]:
+                    heapq.heappush(heap, (float(weights[v]) / cover_degree[v], v, v,
+                                          cover_degree[v]))
+        adjacency[u].clear()
+        cover_degree[u] = 0
+    return covered
 
 
 def _get_gcc(G: nx.Graph) -> set:

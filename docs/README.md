@@ -230,33 +230,46 @@ seq = dismantle(G, 'CoreHD', stop_condition=10, seed=42)
 ### 4.5 GND / EGND
 
 #### `GND` — Generalized Network Dismantling
-- **原理**：
-  1. 提取最大连通分量（GCC）
-  2. 用幂迭代计算 Fiedler 向量（图拉普拉斯第二小特征值对应的特征向量）
-  3. 按 Fiedler 向量符号将 GCC 二分
-  4. 构建跨分区的割边子图
-  5. 对割边做贪心顶点覆盖
-  6. 移除覆盖节点，重复直到 GCC ≤ stop_condition
-- **实现**：纯 Python，使用 `scipy.sparse` 进行稀疏矩阵运算
-- **复杂度**：每次迭代 `O(m · iter)`，其中 iter 是幂迭代次数（默认 `30·log(n)·√log(n)`）
+- **出处**：Ren, Gleinig, Helbing, Antulov-Fantulin, *Generalized network dismantling*,
+  PNAS 116(14), 6554–6559 (2019)；官方 C++ `network_dismantling/GND/GND.cpp`。
+- **原理**（与 `GND.cpp` 对齐）：
+  1. 提取最大连通分量（GCC）；
+  2. 幂迭代求 Fiedler 向量：每次迭代对平移拉普拉斯 `L̃ = d_max·I − L` 做 **两次** 乘法，
+     再减均值并归一化（即 `x ← normalize(L̃²x)`），迭代 `30·log n·√log n` 次；
+  3. 按向量符号把 GCC 二分，并对"邻居全在对面"的节点做最多 5 轮翻转修正；
+  4. 构建跨分区的割边图；
+  5. 贪心顶点覆盖：每次取 `weight / 当前割边度` 最小者（策略 3 传全 1 权重，
+     等价于"覆盖最多剩余割边优先"；策略 1 传 GCC 度），同分取最小下标；
+  6. 移除覆盖集，重复直到 GCC ≤ `stop_condition`。
+- **实现**：纯 Python（`scipy.sparse` 稀疏矩阵 + 邻接集合 + 惰性堆）。
+- **复杂度**：每轮 `O(iter·m)`（幂迭代）+ `O(|E_cut| log |V_cover|)`（覆盖）。
 - **参数**：
-  - `remove_strategy=3`：3=无权（默认），1=加权
-  - `maxiter`：幂迭代最大次数
-  - `tol=1e-6`：收敛容差
-  - `seed`：随机初始化种子
+
+  | 参数 | 说明 |
+  |---|---|
+  | `remove_strategy` | 3 = 无权（默认），1 = 加权 |
+  | `maxiter` | 幂迭代次数，默认 `30·log(n)·√log(n)` |
+  | `seed` | 幂迭代初值种子 |
+
+- **性能修复（2026-11）**：旧实现把顶点覆盖写成"每挑一个节点就重建剩余割边集合并为每个
+  节点重算覆盖度"，复杂度 `O(|E_cut|·|V_cover|)` 每步，在稠密真实拓扑上单轮就要几分钟
+  （表现为"卡死"）。现改为邻接集合 + 惰性堆，`O(|E_cut| log |V_cover|)`；
+  同时修正了堆的 stale-entry 判定（旧判定会接受过期的更小键值，导致贪心顺序错乱、
+  覆盖集偏大）与幂迭代的每轮乘法次数。BA-1000 从"卡死"降到 **0.26 s**。
 
 #### `EGND` — Ensemble GND
-- **原理**：运行 GND 多次（默认 10 次），每次用不同随机种子，取移除节点数最少的结果
-- **参数**：
-  - `runs=10`：运行次数
-  - `remove_strategy`：同 GND
+- **原理**：运行 GND 多次（默认 10 次），每次用不同随机种子，取移除节点数最少的结果。
+  GND 对幂迭代初值敏感（BA-200 上单次 5 个种子的 rem_num 极差约 4），集成能稳定结果。
+- **参数**：`runs=10`（运行次数）、`remove_strategy`（同 GND）。
 
 ```python
 seq = dismantle(G, 'GND', stop_condition=10, seed=42)
 seq = dismantle(G, 'EGND', stop_condition=10, runs=10, seed=42)
 ```
 
-**注意**：GND 在 BA-1000 上约需 15 秒，是库中最慢的方法之一。
+**注意**：本库的 GND 是对官方的纯 Python 近似（官方需要 Boost），速度已不是问题，
+但质量仍略低于论文（论文 BA 上 GND 优于 CoreHD；这里 BA-500 为 138 vs CoreHD 108 的
+rem_num，但 r_auc 更好：0.202 vs 0.175）。详见 `docs/LATEST_METHODS_2026.md` §5。
 
 ---
 
@@ -291,6 +304,20 @@ seq = dismantle(G, 'EGND', stop_condition=10, runs=10, seed=42)
   这就是 EI 在任何图上都挂死的原因（n=30 也跑不完）。同时旧实现把结果重排成
   "补集按度降序"，丢掉了方法自身的决策。现按官方"原地更新 + 前向构建保留集"重写；
   **修复前得到的 EI 数值不能再用**。
+- **与官方 C 程序的比对**（`scripts/verify_ei_against_c.py`，现场用 gcc 编译
+  `EI/Library` 并注入确定性初值）：
+
+  | 图 | C 保留集 | Python 保留集 | 集合一致 | 序列一致 | C 自报 LCC / 阈值 |
+  |---|---:|---:|---|---|---|
+  | BA60 / BA100 / WS50 / Abilene | 38 / 75 / 28 / 1 | 同 | ✅ | ✅ | 阈值内 |
+  | ER80 / Aconet / Geant2012 | 51 / 11 / 29 | 47 / 17 / 29 | ❌ | ❌ | **50/7、10/2、22/4（超出阈值）** |
+  | Aarnet | 1 | 5 | ❌ | ❌ | 1/1（两者都合法，本库保留更多） |
+
+  结论：官方程序有两处未初始化读取（候选 `id`、`effective_degree`），且
+  `newman_ziff_back` 用可能已失效的根节点记录最大分量，导致 ER80/Aconet/Geant2012 上
+  它打印的"保留集"自身 LCC 远超阈值（50 vs 7 等）。在它行为良定义的图（BA/WS/Abilene）
+  上，本库与它**逐节点一致**；在其它图上本库的保留集始终满足 LCC ≤ 阈值（9/9 验证）。
+  因此对齐目标是"论文定义的方法"，不是那两处 UB 的具体结果。
 - **注意**：论文中 σ=2 是在 σ=1 到达阈值后的**第二阶段**；本库把 `EI_s2` 作为独立方法从头运行，
   因此单独跑通常弱于 `EI_s1`（见 `docs/LATEST_METHODS_2026.md` §5 对照表）。
 
@@ -609,7 +636,8 @@ seq = dismantle(G, 'NIRM', stop_condition=10)
 | GND | ✅ | ⚠️ 慢 | ❌ 极慢 | BA-1000 需 15+s |
 | CI_L2 | ✅ | ✅ | ✅ | 综合最优 |
 | CoreHD | ✅ | ✅ | ✅ | ER 上优于 BA |
-| EI_s1/EI_s2 | ✅ | ✅ | ✅ | 集合型；n=500 约 0.5 s |
+| GND / EGND | ✅ | ✅ | ✅ | 顶点覆盖改为堆式贪心后 n=1000 约 0.3 s；EGND = 10 次取最优 |
+| EI_s1/EI_s2 | ✅ | ✅ | ✅ | 集合型；n=500 约 0.1 s |
 | GDM/GDM+R | ✅ | ✅ | ✅ | 需 PyTorch |
 | FINDER | ✅ | ✅ | ✅ | 需 TF 1.x |
 | MIND | ✅ | ✅ | ✅ | 官方策略自停于 10%·n，余下按度补齐 |

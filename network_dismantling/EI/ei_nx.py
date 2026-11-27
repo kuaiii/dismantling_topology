@@ -42,7 +42,7 @@ from typing import List
 import networkx as nx
 import numpy as np
 
-__all__ = ["ei_dismantle", "effective_degree"]
+__all__ = ["ei_dismantle", "ei_keep_set", "effective_degree"]
 
 
 class _DSU:
@@ -128,20 +128,14 @@ def _sigma2(u: int, neighbours_of_u, present, dsu: _DSU, n: int):
     return len(seen) + float(second) / float(n), len(seen)
 
 
-def ei_dismantle(G: nx.Graph, stop_condition: int, sigma: int = 1, kk: int = 1000,
-                 eff_thr: int = 6, seed: int = None) -> List[int]:
-    """Explosive Immunization: build the keep set, return ``V \\ keep`` as the order."""
-    if sigma not in (1, 2):
-        raise ValueError(f"Unknown sigma: {sigma}")
-    if G.number_of_nodes() == 0:
-        return []
-
+def _grow_keep_set(G: nx.Graph, stop_condition: int, sigma: int, kk: int,
+                   eff_thr: int, seed):
+    """Run the authors' growth loop; return (keep order as indices, present mask)."""
     rng = np.random.default_rng(seed)
     nodes = list(G.nodes())
     index = {node: i for i, node in enumerate(nodes)}
     n = len(nodes)
-    adjacency = [list(G.neighbors(v)) for v in nodes]
-    adjacency = [[index[w] for w in row] for row in adjacency]
+    adjacency = [[index[w] for w in G.neighbors(v)] for v in nodes]
     effective = effective_degree(G, eff_thr=eff_thr)
 
     present = np.zeros(n, dtype=bool)
@@ -170,10 +164,9 @@ def ei_dismantle(G: nx.Graph, stop_condition: int, sigma: int = 1, kk: int = 100
 
         # Tentatively add `best`; stop if that would push the keep set over the target.
         present[best] = True
-        roots = set()
         for v in adjacency[best]:
             if present[v] and v != best:
-                roots.add(dsu.union(best, v))
+                dsu.union(best, v)
         root = dsu.find(best)
         if largest < dsu.size[root]:
             largest = dsu.size[root]
@@ -187,12 +180,44 @@ def ei_dismantle(G: nx.Graph, stop_condition: int, sigma: int = 1, kk: int = 100
             keep.pop()
             break
 
+    return [nodes[i] for i in keep], present, nodes
+
+
+def ei_keep_set(G: nx.Graph, stop_condition: int, sigma: int = 1, kk: int = 1000,
+                eff_thr: int = 6, seed: int = None) -> set:
+    """The keep set ``S`` the authors' program builds (``V \\ S`` is the dismantling set)."""
+    keep, _present, _nodes = _grow_keep_set(G, stop_condition, sigma, kk, eff_thr, seed)
+    return set(keep)
+
+
+def ei_dismantle(G: nx.Graph, stop_condition: int, sigma: int = 1, kk: int = 1000,
+                 eff_thr: int = 6, seed: int = None) -> List[int]:
+    """Explosive Immunization: build the keep set, return ``V \\ keep`` as the order."""
+    if sigma not in (1, 2):
+        raise ValueError(f"Unknown sigma: {sigma}")
+    if G.number_of_nodes() == 0:
+        return []
+
+    _keep, present, nodes = _grow_keep_set(G, stop_condition, sigma, kk, eff_thr, seed)
+    n = len(nodes)
+
     # Order the removal set with EI's own kernel. EI is a *set-valued* method: the C
     # program prints the keep set and the reference review framework orders the
     # complement by node id. We instead rank the complement by how strongly it would
     # merge components of the final keep set (sigma-2 merge count, sigma-1 kernel for
     # the sigma=1 variant): the most connective nodes go first, which keeps the
     # intermediate LCC trajectory lower without changing the set.
+    index = {node: i for i, node in enumerate(nodes)}
+    adjacency = [[index[w] for w in G.neighbors(v)] for v in nodes]
+    effective = effective_degree(G, eff_thr=eff_thr)
+    dsu = _DSU(n)
+    for i in range(n):
+        if not present[i]:
+            continue
+        for j in adjacency[i]:
+            if present[j]:
+                dsu.union(i, j)
+
     removed = [i for i in range(n) if not present[i]]
 
     def priority(i: int):
