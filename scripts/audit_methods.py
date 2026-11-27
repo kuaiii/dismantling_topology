@@ -41,13 +41,24 @@ ASSETS = {
     "MIND": ("network_dismantling/MIND/upstream/saved/mind.ckpt", "随仓库分发"),
     "GraphCLIP": ("network_dismantling/GraphCLIP/checkpoints/graphclip_nd.pt",
                   "python scripts/train_graphclip.py（约 490 MB，git-ignored）"),
-    "AutoSND": ("ENV:AUTOSND_API_URL", "配置 AUTOSND_API_URL / AUTOSND_API_KEY / AUTOSND_MODEL"),
+    "AutoSND": ("ENV:AUTOSND_API_URL",
+                "配置 AUTOSND_API_URL / AUTOSND_API_KEY / AUTOSND_MODEL，"
+                "或写入仓库根目录的 .autosnd.env（git-ignored）"),
 }
 
 # Methods that need a different probe graph or extra kwargs to stay inside a budget.
 PROBES = {
     "brute_force": {"n": 12, "kwargs": {"max_k": 4}},
+    # DeepSeek occasionally emits an invalid program; the 4/4 upstream smoke budget is
+    # too tight for it, the 8/8 variant finishes (see docs/README.md §4.13).
+    "AutoSND": {"kwargs": {
+        "config_path": str(ROOT / "network_dismantling" / "AutoSND" / "configs"
+                           / "smoke_deepseek.yaml")}},
 }
+
+# AutoSND asks an LLM for candidate programs; one run can still fail when every
+# Stage-III candidate is invalid, so it gets a second attempt before being reported.
+RETRIES = {"AutoSND": 2}
 
 # Package directories that exist but are not registered in METHOD_REGISTRY.
 UNREGISTERED = {
@@ -111,6 +122,13 @@ def asset_state(method: str):
     if target.startswith("ENV:"):
         variable = target[4:]
         present = bool(os.environ.get(variable))
+        if not present:
+            # AutoSND also accepts a local .autosnd.env (KEY=VALUE) next to the repo.
+            env_file = ROOT / ".autosnd.env"
+            if env_file.is_file():
+                present = any(line.split("=", 1)[0].strip() == variable
+                              for line in env_file.read_text(encoding="utf-8").splitlines()
+                              if "=" in line and not line.strip().startswith("#"))
         return present, f"{variable} 未设置 —— {hint}"
     present = (ROOT / target).exists()
     return present, f"缺少 {target} —— {hint}"
@@ -142,10 +160,17 @@ def main() -> None:
             continue
         command = [sys.executable, str(Path(__file__)), "--one", method, "--n", str(args.n)]
         started = time.perf_counter()
+        attempts = RETRIES.get(method, 1)
+        payload = None
         try:
-            completed = subprocess.run(command, capture_output=True, text=True,
-                                       timeout=TIMEOUT_SECONDS)
-            payload = json.loads(completed.stdout.strip().splitlines()[-1])
+            for attempt in range(1, attempts + 1):
+                completed = subprocess.run(command, capture_output=True, text=True,
+                                           timeout=TIMEOUT_SECONDS)
+                payload = json.loads(completed.stdout.strip().splitlines()[-1])
+                if payload.get("status") == "ok" or attempt == attempts:
+                    break
+                print(f"  retry       {method:20s} attempt {attempt}/{attempts} "
+                      f"-> {payload.get('error', 'not ok')[:80]}")
         except subprocess.TimeoutExpired:
             rows.append({"method": method, "status": "timeout",
                          "note": f">{TIMEOUT_SECONDS}s", "seconds": TIMEOUT_SECONDS})

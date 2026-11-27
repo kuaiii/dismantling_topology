@@ -386,7 +386,18 @@ seq = dismantle(G, 'GDM+R', stop_condition=10,
                 device='cuda')
 ```
 
-**注意**：GDM 模型权重仅 ~12KB，推理速度快（BA-1000 约 4.5 秒）。
+**注意**：GDM 模型权重仅 34 KB，推理速度快（BA-1000 约 4.5 秒）。
+
+**权重与源码**：模型定义（`GDM/models/`，含 `GAT.py` 与 `layers/`）已入库；权重
+`gdm_nx_best.pth` 不入库（`*.pth` 被忽略），从作者的 Hugging Face 数据集取：
+
+```bash
+# https://huggingface.co/datasets/huzhzh/Network_datasets
+curl -L -o network_dismantling/GDM/models_newpg/gdm_nx_best.pth \
+  https://hf-mirror.com/datasets/huzhzh/Network_datasets/resolve/main/gdm/gdm_nx_best.pth
+```
+
+（国内直连 huggingface.co 会被重置，用 `hf-mirror.com` 镜像。）
 
 ---
 
@@ -513,12 +524,24 @@ seq = dismantle(G, 'TAD', stop_condition=10)                        # 无向图�
   | 项 | 说明 |
   |---|---|
   | `AUTOSND_API_URL` / `AUTOSND_API_KEY` / `AUTOSND_MODEL` | OpenAI 兼容接口；缺一即报错 |
+  | `.autosnd.env` | 可选：仓库根目录的 `KEY=VALUE` 文件（**git-ignored**），免去每次导出环境变量；环境变量优先 |
+  | `AUTOSND_RETRIES` | 单次 HTTP 失败的重试次数，默认 4（上游默认 2 偏紧，DeepSeek 偶发 429/重置） |
   | `selection` | `"quality"`（默认）或 `"speed"` |
-  | `config_path` | 默认 `upstream/configs/smoke.yaml`；正式搜索用 `paper.yaml` |
+  | `config_path` | 默认 `upstream/configs/smoke.yaml`（4/4 候选）；DeepSeek 建议用 `configs/smoke_deepseek.yaml`（8/8） |
   | `llm_client` | 可直接注入 `LLMClient`（离线契约测试用） |
 
+- **实测（DeepSeek 后端，`configs/smoke_deepseek.yaml`）**：karate(34) 到 LCC ≤ 1 需 **14** 次移除
+  （degree 20，CoreHD/GND 14）；BA(60,3) 到 LCC ≤ 6 需 **20** 次移除，31–35 s、约 20 次 LLM 调用。
+  用上游 4/4 的 smoke 预算时 DeepSeek 经常整批候选无效而中止，8/8 才稳定。
+- **为弱代码模型做的容错（本地 patch，搜索语义不变）**：
+  1. Stage II 的 `cap_bounds` 键名在 prompt 里没有枚举，DeepSeek 会自造（如 `neighbor_scope_max`）；
+     现在 prompt 显式列出允许键，解析时**丢弃未知键**而不是作废整条 proposal；
+  2. LLM-Struct 越界取值（未知 family/signal）改为**裁剪/回退**（family→`other`，未知信号丢弃），不再整体报错；
+  3. 生成失败（无代码）的候选不再调用 LLM-Struct，直接采用 prompt 规定的中性结构；
+  4. `LLMClient` 重试次数可配（默认 4），避免单次瞬时 HTTP 错误中断整场搜索。
 - **注意**：
   - **每次调用都重新搜索**（不是加载固定策略），成本随候选数线性增长；产物写入 `runs/AutoSND/<时间戳>/`；
+  - 结果**随机**：LLM 生成的候选可能整批无效，此时会抛错（体检脚本会自动重试一次）；
   - Windows 下必须在 `if __name__ == "__main__":` 保护的脚本里调用（子进程 spawn 会重新导入主模块）；
   - 该方法是目前唯一"LLM 原生"的拆解方法（LLM 生成拆解程序），与 GraphCLIP 的"大模型表征"路线不同。
 
@@ -664,7 +687,7 @@ seq = dismantle(G, 'NIRM', stop_condition=10)
 | `LLM request failed` | 未设置 AutoSND 环境变量 | 配置 `AUTOSND_API_URL/KEY/MODEL` |
 | `tf.sparse_placeholder` 警告 | TF 1.x API 已弃用 | 可忽略，不影响运行 |
 | FINDER `Key Variable_X not found` | 多次创建 `FINDER_Pure` 实例 | 只创建一个实例并复用 |
-| GDM 模型路径错误 | `gdm_nx_best.pth` 不存在 | 确认路径 `network_dismantling/GDM/models_newpg/` |
+| GDM 模型路径错误 | `gdm_nx_best.pth` 不存在 | 见 §4.9：从 HF 数据集 `huzhzh/Network_datasets` 的 `gdm/` 下载到 `network_dismantling/GDM/models_newpg/` |
 
 ### 6.4 图输入要求
 

@@ -79,6 +79,7 @@ celerybeat-schedule
 
 # Environments
 .env
+.autosnd.env
 .venv
 env/
 venv/
@@ -130,7 +131,10 @@ tests/
 
 # Model outputs / logs
 network_dismantling/GDM/out/
-network_dismantling/GDM/models/
+# the model *source* under models/ is tracked; only the weight files there are not
+network_dismantling/GDM/models/*.pth
+network_dismantling/GDM/models/*.pt
+network_dismantling/GDM/models/*.ckpt
 network_dismantling/GDM/models_newpg/
 network_dismantling/GDM/dataset/
 network_dismantling/GDM/reinsertion/

@@ -263,14 +263,15 @@ seq = dismantle(G, "GraphCLIP", stop_condition=10)
 | TAD 与官方数值一致 | 对作者 ER/SF 图逐点比对 | `h` 偏差 2e-8、`F` 一致、排序一致、GSCC 曲线偏差 0.0 |
 | TAD 有向基准 | `scripts/benchmark_tad_directed.py --n 1000` | SF 上最优（0.0135 vs PR 0.0335 / HDA 0.0476） |
 | MIND 复现 | `.tmp_mind_check`（临时） | 官方 checkpoint 推理正常，BA-1000 单图 3.2 s |
-| AutoSND 契约 | 注入 stub `LLMClient`（transport 返回固定程序） | 三阶段跑通，返回完整排列 |
+| **AutoSND 契约** | 注入 stub `LLMClient`（transport 返回固定程序） | 三阶段跑通，返回完整排列 |
+| **AutoSND + DeepSeek（真实调用）** | `configs/smoke_deepseek.yaml`（8/8 候选） | karate：14/34 次移除（CoreHD/GND 14、degree 20）；BA60：20/60 次移除，31–35 s、约 20 次调用 |
 | GraphCLIP 流程 | `scripts/train_graphclip.py`（12 图 / 3 epoch） | loss 1.93→1.56，读数 R²=0.6966，推理正常 |
 | **EI 与官方 C 一致** | `scripts/verify_ei_against_c.py`（gcc 现场编译） | 行为良定义的 4 张图上**逐节点一致**；官方 UB 图上本库保留集始终满足 LCC ≤ 阈值（9/9） |
 | EI 修复 | `scripts/verify_methods.py --n 30` | 修复前 n=30 不收敛（有效度循环周期 2 振荡、180 s 超时）；修复后 0.0–0.1 s |
 | **GND 性能修复** | `scripts/verify_methods.py` / `.tmp_gnd_check` | 旧实现稠密拓扑单轮数分钟（卡死）；现 BA-1000 0.26 s、ER-500 稠密 0.19 s |
 | **GND 与官方 C++ 一致** | `scripts/verify_gnd_against_cpp.py --boost E:\tools\boost_1_85_0`（MinGW + Boost 现场编译 `GND.cpp`） | BA100 1.03×、BA200 1.06×、BA500 1.09×、WS100 1.03×、ER120 1.24×、ER200 1.01×、Aarnet 1.00×、Geant2012 1.08×、Aconet 1.40×、Abilene 1.75×（官方该例停在 LCC 4 > 阈值 1）；9 张图平均 **1.17×** |
 | 接口完整性 | `scripts/verify_methods.py`（25 个方法） | 19 ok、6 个缺外部资产跳过、0 失败 |
-| **全量体检** | `scripts/audit_methods.py` | 25 个方法逐个实跑：**22 可用 / 3 缺资产 / 0 不可用**，结果写入 `docs/ALGORITHM_STATUS.md` |
+| **全量体检** | `scripts/audit_methods.py` | 25 个方法逐个实跑：**25/25 可用**（CI 需先 `scripts/build_ci.py`，GDM 权重从 HF 数据集下载，AutoSND 用 DeepSeek），结果写入 `docs/ALGORITHM_STATUS.md` |
 
 `AutoSND` 的真实效果需要 LLM API（本机未配置），因此**未**并入 §5 表；
 其调用路径已用 stub 验证到"能产出完整拆解序列"。

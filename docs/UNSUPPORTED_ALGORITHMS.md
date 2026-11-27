@@ -19,23 +19,26 @@
 | **CoreHD** | `CoreHD` | ✅ Python 重构（2-core + tree breaking + 贪心回插） |
 | **GND / EGND** | `GND`, `EGND` | ✅ Python 重构（谱二分 + 割边顶点覆盖；2026-11 把覆盖改为堆式贪心，n=1000 从卡死降到 0.3 s） |
 | **EI** | `EI_s1`, `EI_s2` | ✅ Python 重构（有效度 + 前向构建保留集 + DSU；2026-11 修复了不收敛的循环与结果重排） |
-| **GDM / GDM+R** | `GDM`, `GDM+R` | ✅ networkx 重实现；权重 `models_newpg/` **git-ignored**，需另行准备 |
+| **GDM / GDM+R** | `GDM`, `GDM+R` | ✅ 模型源码 `GDM/models/` 已入库；权重 `gdm_nx_best.pth`（34 KB）从 HF 数据集下载 |
 | **NIRM**（CIKM 2022） | `NIRM` | ✅ 官方源码 + 发布 checkpoint（24 KB，随库分发） |
 | **MIND**（AAAI-26） | `MIND` | ✅ 官方源码 + 发布 checkpoint（随库分发） |
 | **TAD**（Nat. Commun. 2026） | `TAD` | ✅ 本库重实现，与官方曲线逐点一致 |
-| **AutoSND**（2026） | `AutoSND` | ✅ 官方源码；需 LLM API |
+| **AutoSND**（2026） | `AutoSND` | ✅ 官方源码 + DeepSeek 后端（`.autosnd.env`），见 `docs/README.md` §4.13 |
 | **GraphCLIP**（WWW 2025） | `GraphCLIP` | ✅ 官方模型 + 本库自训练读数（`scripts/train_graphclip.py`） |
+
+> 2026-11 全量体检（`python scripts/audit_methods.py`）结果：**25/25 可用、0 缺资产、0 失败**。
+> 明细见 `docs/ALGORITHM_STATUS.md`。
 
 ---
 
-## ⚠️ 需要额外准备才能运行的已注册方法
+## ⚠️ 需要一次性准备的资产（不影响“可用”判定）
 
-| 方法 | 缺什么 | 怎么办 |
+| 方法 | 需要什么 | 怎么办 |
 |------|--------|--------|
-| `CI_L1/L2/L3` | `network_dismantling/CI/CI.exe`（二进制被 `.gitignore` 的 `*.exe` 排除） | `python scripts/build_ci.py`（源码 `CI_HEAP.c` 随仓库） |
-| `GDM`, `GDM+R` | `network_dismantling/GDM/models_newpg/gdm_nx_best.pth` | 从 GDM 发布页下载权重；模块导入已改为懒加载，缺权重不再影响其它方法 |
+| `CI_L1/L2/L3` | `network_dismantling/CI/CI.exe`（二进制被 `.gitignore` 的 `*.exe` 排除） | `python scripts/build_ci.py`（源码 `CI_HEAP.c` 随仓库；本机已编好） |
+| `GDM`, `GDM+R` | `network_dismantling/GDM/models_newpg/gdm_nx_best.pth` | 从 Hugging Face `huzhzh/Network_datasets` 的 `gdm/gdm_nx_best.pth` 下载（国内用 `hf-mirror.com`） |
 | `GraphCLIP` | `network_dismantling/GraphCLIP/checkpoints/graphclip_nd.pt`（~490 MB，git-ignored） | `python scripts/train_graphclip.py` |
-| `AutoSND` | `AUTOSND_API_URL/KEY/MODEL` | 配置 OpenAI 兼容接口；Windows 下须在 `if __name__ == "__main__":` 内调用 |
+| `AutoSND` | LLM 凭据 | 写入仓库根目录 `.autosnd.env`（git-ignored）或用环境变量；Windows 下须在 `if __name__ == "__main__":` 内调用 |
 
 ---
 

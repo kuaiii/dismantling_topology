@@ -5,12 +5,40 @@ Both algorithms keep their native full order, even when a threshold is passed.
 """
 from functools import lru_cache
 import importlib.util
+import os
 from pathlib import Path
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 NIRM_ROOT = PACKAGE_ROOT / "NIRM" / "upstream"
 AUTOSND_ROOT = PACKAGE_ROOT / "AutoSND" / "upstream"
+
+# Optional local credential file (git-ignored), so the key need not live in the shell
+# environment. Format: KEY=VALUE per line, '#' comments allowed.
+AUTOSND_ENV_FILE = PACKAGE_ROOT.parent / ".autosnd.env"
+
+
+def load_autosnd_env(path: Path = AUTOSND_ENV_FILE) -> dict:
+    """Load ``KEY=VALUE`` pairs from ``.autosnd.env`` into ``os.environ``.
+
+    Existing environment variables win, so a shell export still overrides the file.
+    Returns the keys that were newly set.
+    """
+    import os
+
+    if not path.is_file():
+        return {}
+    loaded = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        name, value = name.strip(), value.strip().strip('"').strip("'")
+        if name and name not in os.environ:
+            os.environ[name] = value
+            loaded[name] = value
+    return loaded
 
 
 def _convert_nirm_state(state, expected, torch):
@@ -164,8 +192,13 @@ def autosnd_search_order(G, stop_condition=1, *, config_path=None,
     if timeout <= 0:
         raise ValueError("candidate_timeout_seconds must be positive")
     if llm_client is None:
+        load_autosnd_env()          # .autosnd.env, if present, fills missing variables
         url, key = api_environment()
+        # The upstream default (2 retries, <=4 s apart) aborts a whole search on one
+        # transient HTTP error; DeepSeek occasionally returns one mid-run.
+        retries = int(os.environ.get("AUTOSND_RETRIES", "4"))
         llm_client = LLMClient(api_url=url, api_key=key, model=config.model,
+                               retries=retries,
                                seed=provider_seed_environment())
     if not isinstance(llm_client, LLMClient):
         raise TypeError("llm_client must be an AutoSND LLMClient")

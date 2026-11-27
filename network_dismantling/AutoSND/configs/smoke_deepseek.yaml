@@ -1,0 +1,31 @@
+# AutoSND smoke configuration tuned for a weaker code-generating backend (DeepSeek).
+# The upstream smoke.yaml asks for 4 Stage-I and 4 Stage-III candidates; with a model
+# that occasionally emits invalid programs, one bad batch aborts the search, so this
+# variant buys more attempts while staying at ~2-3 minutes per graph.
+seed: 42
+model: deepseek-chat
+proxy_dataset: Powerlaw_500
+evaluation_rate: 0.30
+candidate_timeout_seconds: 60
+output_dir: runs/smoke_deepseek
+
+stage1:
+  candidates: 8
+
+stage2:
+  proposals: 3
+  top_valid: 20
+  feature_rows: 80
+
+stage3:
+  candidates: 8
+  seed_quotas:
+    quality: 2
+    speed: 2
+    balanced: 2
+    repair: 2
+  branch_budgets:
+    quality: 2
+    speed: 2
+    balanced: 2
+    repair: 2

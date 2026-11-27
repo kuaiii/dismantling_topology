@@ -190,6 +190,26 @@ def analyze_structure(
         raise TypeError(
             "LLM-Struct requires a configured LLMClient with API URL and API key"
         )
+    if not (record.code or "").strip():
+        # The prompt itself prescribes the neutral description when there is no code
+        # ("If the code is empty or cannot be analyzed, return the neutral structure").
+        # Answering that locally avoids an LLM round-trip that some providers reject
+        # for a code-less candidate, which used to abort the whole search.
+        neutral = StructureDescription(
+            family="other", signals=(), neighbor_scope=0, update_scope="static",
+            expensive_patterns=(), neighbors_calls=0,
+        )
+        analysis = StructureAnalysisResult(
+            index=index,
+            candidate_id=record.candidate_id,
+            structure=neutral,
+            raw_response='{"family":"other","signals":[],"neighbor_scope":0,'
+                         '"update_scope":"static","expensive_patterns":[],'
+                         '"neighbors_calls":0}  # resolved locally: empty candidate code',
+            system_prompt="",
+            user_prompt="",
+        )
+        return replace(record, structure=neutral), analysis
     system_prompt = (
         "You are AutoSND LLM-Struct. Analyze exactly one archived candidate "
         "program and return only its structural description as JSON. "
@@ -239,46 +259,42 @@ def analyze_structure(
 
 
 def parse_structure_description(raw: str) -> StructureDescription:
+    """Parse LLM-Struct output, tolerating out-of-vocabulary values.
+
+    The paper assumes a strictly schema-conditioned model. Weaker backends (observed
+    with DeepSeek) occasionally return a family/signal name outside the allowed
+    vocabulary; rejecting the whole candidate then aborts Stage II. Values are
+    therefore sanitised — unknown family -> "other", unknown/duplicate signals and
+    expensive patterns dropped, out-of-range numbers clamped to the neutral value —
+    and the surviving description is what the policy statistics see.
+    """
     parsed = _parse_json_object(raw, label="LLM-Struct response")
     if set(parsed) != set(STRUCTURE_SCHEMA):
         raise ValueError("LLM-Struct keys do not match the fixed structure schema")
     family = parsed["family"]
     if not isinstance(family, str) or family not in FAMILIES:
-        raise ValueError("family must be one of the allowed structural families")
+        family = "other"
     signals = parsed["signals"]
-    if not isinstance(signals, list) or not all(
-        isinstance(item, str) and item in SIGNALS for item in signals
-    ):
-        raise ValueError("signals must contain only allowed structural signals")
-    if len(signals) != len(set(signals)):
-        raise ValueError("signals must not contain duplicates")
+    if not isinstance(signals, list):
+        signals = []
+    signals = [item for item in dict.fromkeys(signals)
+               if isinstance(item, str) and item in SIGNALS]
     neighbor_scope = parsed["neighbor_scope"]
-    if (
-        isinstance(neighbor_scope, bool)
-        or not isinstance(neighbor_scope, int)
-        or not 0 <= neighbor_scope <= 2
-    ):
-        raise ValueError("neighbor_scope must be an integer in [0, 2]")
+    if (isinstance(neighbor_scope, bool) or not isinstance(neighbor_scope, int)
+            or not 0 <= neighbor_scope <= 2):
+        neighbor_scope = 0
     update_scope = parsed["update_scope"]
     if update_scope not in {"static", "neighbors", "two_hop", "global"}:
-        raise ValueError("update_scope is not allowed")
+        update_scope = "static"
     expensive_patterns = parsed["expensive_patterns"]
-    if not isinstance(expensive_patterns, list) or not all(
-        isinstance(item, str) and item in EXPENSIVE_PATTERNS
-        for item in expensive_patterns
-    ):
-        raise ValueError(
-            "expensive_patterns must contain only allowed expensive patterns"
-        )
-    if len(expensive_patterns) != len(set(expensive_patterns)):
-        raise ValueError("expensive_patterns must not contain duplicates")
+    if not isinstance(expensive_patterns, list):
+        expensive_patterns = []
+    expensive_patterns = [item for item in dict.fromkeys(expensive_patterns)
+                          if isinstance(item, str) and item in EXPENSIVE_PATTERNS]
     neighbors_calls = parsed["neighbors_calls"]
-    if (
-        isinstance(neighbors_calls, bool)
-        or not isinstance(neighbors_calls, int)
-        or neighbors_calls < 0
-    ):
-        raise ValueError("neighbors_calls must be a non-negative integer")
+    if (isinstance(neighbors_calls, bool) or not isinstance(neighbors_calls, int)
+            or neighbors_calls < 0):
+        neighbors_calls = 0
     return StructureDescription(
         family=family,
         signals=tuple(item for item in SIGNALS if item in set(signals)),
@@ -552,6 +568,13 @@ def build_policy_prompt(
         "quality, runtime, and failure evidence. Return one JSON object matching "
         "the exact schema below. No Markdown and no candidate code.\n\n"
         f"SCHEMA:\n{json.dumps(PROPOSAL_SCHEMA, ensure_ascii=False)}\n\n"
+        # The schema itself only shows empty containers, so models that are not
+        # strongly schema-conditioned invent key names for cap_bounds (observed with
+        # DeepSeek: "neighbor_scope_max"). Spell the allowed keys out.
+        "ALLOWED cap_bounds KEYS (use these names exactly; omit any you do not need):\n"
+        + "\n".join(f"  {key}: integer in [{low}, {high}]"
+                    for key, (low, high) in CAP_RANGES.items())
+        + "\n\nALLOWED update_bounds KEYS:\n  max_hops: number\n\n"
         f"EVIDENCE:\n{json.dumps(evidence, ensure_ascii=False, separators=(',', ':'))}"
     )
 
@@ -586,8 +609,13 @@ def parse_policy_proposal(raw: str) -> dict[str, Any]:
     for key in ("cap_bounds", "update_bounds"):
         if not isinstance(parsed[key], dict):
             raise ValueError(f"{key} must be an object")
-    if set(parsed["cap_bounds"]) - set(CAP_RANGES):
-        raise ValueError("cap_bounds contains an unknown field")
+    unknown_caps = set(parsed["cap_bounds"]) - set(CAP_RANGES)
+    if unknown_caps:
+        # Tolerated for providers that invent key names: the compiler only consumes
+        # CAP_RANGES keys, so drop the extras instead of discarding the whole proposal.
+        parsed["cap_bounds"] = {
+            key: value for key, value in parsed["cap_bounds"].items() if key in CAP_RANGES
+        }
     for key, value in parsed["cap_bounds"].items():
         if (
             isinstance(value, bool)
