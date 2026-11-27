@@ -244,9 +244,10 @@ seq = dismantle(G, "GraphCLIP", stop_condition=10)
   但它是集合型方法，中间轨迹不如逐步决策的方法平滑，r_auc 略逊于 MIND/CoreHD。
   在小图上（`stop_condition=1`，如 Aarnet）它退化为"求顶点覆盖"，需要删掉几乎全部节点，
   这符合定义但说明 EI 不适合极小的停止阈值。
-- **GND** 修复后（堆式贪心覆盖 + 每轮两次 Laplacian 乘法）轨迹最好（r_auc 0.1789），
-  rem_num 与 CoreHD 相当（52.0 vs 63.3 的平均值里 GND 更好、BA-500 单图上 138 vs 108 更差）；
-  EGND（10 次取最优）能把 BA-500 拉到 131。
+- **GND** 修复后（堆式贪心覆盖 + 每轮两次 Laplacian 乘法）轨迹最好（r_auc 0.1789）。
+  rem_num 与 CoreHD 的关系依实例而定：BA-500 上 GND 138–141（取决于种子）/ 官方 C++ 129 /
+  CoreHD 108，即**本库与官方相差 7–9%**，而 CoreHD 在该实例上确实更强；不要据此推断 GND 实现有误。
+  EGND（10 次取最优）能把 BA-500 的 rem_num 从 141 降到 131。
 - **GraphCLIP** 的读数只在小图（n≈10–40）上接近 degree，在 n≥200 上明显落后：它的
   768 维节点表示是在 100–200 节点合成图上训练出来的，读数是线性回归，外推到更大图时
   排序不稳。这与参考项目（P06）里"GFM 在拆解任务上不如强启发式"的结论一致。
@@ -267,7 +268,7 @@ seq = dismantle(G, "GraphCLIP", stop_condition=10)
 | **EI 与官方 C 一致** | `scripts/verify_ei_against_c.py`（gcc 现场编译） | 行为良定义的 4 张图上**逐节点一致**；官方 UB 图上本库保留集始终满足 LCC ≤ 阈值（9/9） |
 | EI 修复 | `scripts/verify_methods.py --n 30` | 修复前 n=30 不收敛（有效度循环周期 2 振荡、180 s 超时）；修复后 0.0–0.1 s |
 | **GND 性能修复** | `scripts/verify_methods.py` / `.tmp_gnd_check` | 旧实现稠密拓扑单轮数分钟（卡死）；现 BA-1000 0.26 s、ER-500 稠密 0.19 s |
-| **GND 质量** | 与 CoreHD/EGND 同口径对比 | BA-200 rem 54 vs CoreHD 47；BA-500 138 vs 108；r_auc 0.193/0.202 vs 0.186/0.175 |
+| **GND 与官方 C++ 一致** | `scripts/verify_gnd_against_cpp.py --boost E:\tools\boost_1_85_0`（MinGW + Boost 现场编译 `GND.cpp`） | BA100 1.03×、BA200 1.06×、BA500 1.09×、WS100 1.03×、ER120 1.24×、ER200 1.01×、Aarnet 1.00×、Geant2012 1.08×、Aconet 1.40×、Abilene 1.75×（官方该例停在 LCC 4 > 阈值 1）；9 张图平均 **1.17×** |
 | 接口完整性 | `scripts/verify_methods.py`（25 个方法） | 19 ok、6 个缺外部资产跳过、0 失败 |
 
 `AutoSND` 的真实效果需要 LLM API（本机未配置），因此**未**并入 §5 表；
@@ -295,6 +296,37 @@ python scripts/benchmark_latest.py --include-autosnd --methods AutoSND degree
 
 - `docs/benchmarks/latest_methods.csv` / `.json`（逐图 + 均值）
 - `docs/benchmarks/tad_directed.json`（有向基准，含 node/edge 两种口径）
+
+### 7.1 与官方参考实现比对（需要本机编译）
+
+**EI**（纯 C，无外部依赖，本机 MinGW gcc 即可）：
+
+```bash
+python scripts/verify_ei_against_c.py               # 自动找 gcc 并编译 EI/Library
+python scripts/verify_ei_against_c.py --keep-work   # 保留打过 UB 补丁的源码
+```
+
+**GND**（C++17 + Boost.Program_options）。本机的构建步骤（MinGW-w64 gcc 8.1）：
+
+```bat
+:: 1) 下载并解压 Boost 源码（~139 MB，解压约 1 GB）
+curl -L -o boost_1_85_0.tar.gz https://archives.boost.io/release/1.85.0/source/boost_1_85_0.tar.gz
+tar -xzf boost_1_85_0.tar.gz -C E:\tools
+
+:: 2) 用 MinGW 生成 b2，再只编 program_options（静态、静态运行库）
+set PATH=D:\Program Files (x86)\mingw64\bin;%PATH%
+cd /d E:\tools\boost_1_85_0
+bootstrap.bat gcc
+b2 --with-program_options toolset=gcc link=static runtime-link=static release -j4
+:: 产物： E:\tools\boost_1_85_0\stage\lib\libboost_program_options-mgw8-mt-s-x64-1_85.a
+```
+
+```bash
+python scripts/verify_gnd_against_cpp.py --boost E:/tools/boost_1_85_0
+```
+
+脚本会编译 `network_dismantling/GND/GND.cpp`，在 9 张图上对比官方与本库到阈值所需移除数
+（结果见 §6）。`--boost` 也可用环境变量 `BOOST_ROOT` 指定；`--keep-work` 保留编译目录。
 
 ---
 

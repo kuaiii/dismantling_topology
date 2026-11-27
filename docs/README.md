@@ -267,9 +267,12 @@ seq = dismantle(G, 'GND', stop_condition=10, seed=42)
 seq = dismantle(G, 'EGND', stop_condition=10, runs=10, seed=42)
 ```
 
-**注意**：本库的 GND 是对官方的纯 Python 近似（官方需要 Boost），速度已不是问题，
-但质量仍略低于论文（论文 BA 上 GND 优于 CoreHD；这里 BA-500 为 138 vs CoreHD 108 的
-rem_num，但 r_auc 更好：0.202 vs 0.175）。详见 `docs/LATEST_METHODS_2026.md` §5。
+**注意**：本库的 GND 是官方的纯 Python 移植（官方需要 Boost）。装好 MinGW + Boost 后可用
+`python scripts/verify_gnd_against_cpp.py --boost E:\tools\boost_1_85_0` 现场编译 `GND.cpp`
+并逐图对比：BA/WS/ER 主基准上本库需要的移除数是官方的 **1.01–1.09 倍**（9 张图平均 1.17，
+其中 Abilene 上官方自己没到阈值、Aconet 差距 1.40）。构件步骤见
+`docs/LATEST_METHODS_2026.md` §7。所以 BA-500 上本库 138–141 与官方 129 基本一致，
+而 CoreHD 的 108 说明 CoreHD 在该实例上确实更好。
 
 ---
 
