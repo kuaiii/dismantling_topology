@@ -473,6 +473,25 @@ def _autosnd_dismantler(G: nx.Graph, stop_condition: int, selection: str = "qual
 
 
 # ---------------------------------------------------------------------------
+# NIRM — Neural Influence Ranking Model (CIKM 2022)
+# ---------------------------------------------------------------------------
+@register_method("NIRM")
+def _nirm_dismantler(G: nx.Graph, stop_condition: int, model_path: str = None,
+                     device: str = None, **kwargs) -> List[int]:
+    """Neural influence ranking trained on tiny networks; returns its full ranking.
+
+    One forward pass predicts a score per node, nodes are taken in descending score
+    order (the authors' one-pass setting). Needs torch + torch_geometric; the
+    released checkpoint ships with the repository.
+    """
+    from network_dismantling.integration_adapters import nirm_order
+
+    extra = {} if device is None else {"device": device}
+    seq = nirm_order(G, stop_condition=stop_condition, model_path=model_path, **extra)
+    return _fill_remaining(G, seq)
+
+
+# ---------------------------------------------------------------------------
 # GraphCLIP — text-attributed graph foundation model (WWW 2025)
 # ---------------------------------------------------------------------------
 from network_dismantling.GraphCLIP.graphclip_nx import graphclip_dismantle

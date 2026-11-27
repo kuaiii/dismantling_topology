@@ -6,7 +6,7 @@
 
 ## 1. 项目概述
 
-本库实现了 **24 种网络拆解（Network Dismantling）算法**，覆盖经典启发式、谱方法、信息论方法、图神经网络（GNN）、强化学习（RL）、有向网络营养级分析、大模型自动启发式搜索与图基础模型八大类。所有算法通过统一接口 `dismantle(G, method, stop_condition)` 调用，输入为 `networkx.Graph`，输出为拆解序列。
+本库实现了 **25 种网络拆解（Network Dismantling）算法**，覆盖经典启发式、谱方法、信息论方法、图神经网络（GNN）、强化学习（RL）、有向网络营养级分析、大模型自动启发式搜索与图基础模型八大类。所有算法通过统一接口 `dismantle(G, method, stop_condition)` 调用，输入为 `networkx.Graph`，输出为拆解序列。
 
 ### 1.1 算法分类总览
 
@@ -19,7 +19,7 @@
 | **谱方法** | GND, EGND | 谱二分 + 贪心顶点覆盖，EGND 多次取最优 |
 | **爆炸免疫** | EI_s1, EI_s2 | 有效度数 + DSU + 贪心策略 |
 | **信息论/纠缠** | entanglement_small/mid/large, vertex_entanglement | 基于 Shannon 熵的谱计算 |
-| **监督 GNN** | GDM, GDM+R | GAT 学习节点重要性 + 可选重插入优化 |
+| **监督 GNN** | GDM, GDM+R, NIRM | GAT 学习节点重要性（GDM 可加重插入）；NIRM 从微型网络训练影响力排序（CIKM'22） |
 | **强化学习+GNN** | FINDER | DQN + GraphSAGE，逐步决策移除节点 |
 | **强化学习（无手工特征）** | **MIND** | 消息迭代 profile + all-to-one 注意力 + SAC 策略（AAAI-26） |
 | **有向网络/营养级** | **TAD** | 营养级 incoherence 中心性，按 NI 分数降序（Nat. Commun. 2026） |
@@ -509,6 +509,37 @@ seq = dismantle(G, 'GraphCLIP', stop_condition=10)
 
 ---
 
+### 4.15 NIRM — 从微型网络训练的影响力排序（CIKM 2022）
+
+- **出处**：Jiazheng Zhang, Bang Wang, *Dismantling Complex Networks by a Neural Model
+  Trained from Tiny Networks*, CIKM'22 (2022)。
+- **原理**：把拆解看作节点影响力排序：用极小的合成网络训练一个 GAT 编码器，
+  一次前向给全图节点打分，按分数降序拆解（one-pass）。属于监督式 GNN 路线，
+  与 GDM 同族但训练图更小、不做逐点决策。
+- **实现**：`integration_adapters.nirm_order` 复现官方 `Test.py` 的五个手工特征
+  （度、二阶邻居数、邻居平均度、聚类系数、常数列，逐列归一化）、邻接非零序构建
+  `edge_index`、`NIRM()` 前向与 `topk` 排序。PyG 1.7 → 2.7 的权键迁移
+  （`att_l/att_r` → `att_src/att_dst`，`lin_l/lin_r` → `lin`）在加载时校验，
+  缺键或多键直接报错，不会静默忽略。权重
+  `upstream/checkpoints/NIRM_onepass.pkl`（24 KB）随库分发。
+- **参数**：
+
+  | 参数 | 说明 |
+  |---|---|
+  | `model_path` | 权重路径，默认 `upstream/checkpoints/NIRM_onepass.pkl` |
+  | `device` | 默认 `cpu`；大图可传 `cuda` |
+
+- **复杂度**：一次 GAT 前向 `O(m·h)`；模型按「权重 + device」缓存，首次加载约 6 s，
+  之后重复调用约 0.01 s。
+- **注意**：返回作者的**完整排序**（不做截断），`dismantle()` 原样返回；
+  依赖 `torch` + `torch_geometric`。
+
+```python
+seq = dismantle(G, 'NIRM', stop_condition=10)
+```
+
+---
+
 ## 5. 结果文件说明
 
 ### 5.1 重复实验结果
@@ -540,6 +571,7 @@ seq = dismantle(G, 'GraphCLIP', stop_condition=10)
 |------|---------|------|
 | degree, CI_L2, CoreHD, GND, EI, entanglement, vertex_entanglement, GDM, GDM+R | `kanResilience` | Python 3.10 + PyTorch 2.3 |
 | MIND | `kanResilience` + `igraph` + `torch_scatter` | 官方 `DismantleEnv` 用 igraph 作容器 |
+| NIRM | `kanResilience` + `torch_geometric` | 一次 GAT 前向；权重 24 KB 随库 |
 | TAD | 任意（`numpy`/`scipy` 即可） | 纯稀疏线性代数 |
 | GraphCLIP | `kanResilience` + `torch_geometric`（训练另需 `transformers`） | GPS 编码器；推理不加载文本塔 |
 | AutoSND | `kanResilience` + LLM API | 候选程序在子进程中执行 |
@@ -559,6 +591,7 @@ seq = dismantle(G, 'GraphCLIP', stop_condition=10)
 | GDM/GDM+R | ✅ | ✅ | ✅ | 需 PyTorch |
 | FINDER | ✅ | ✅ | ✅ | 需 TF 1.x |
 | MIND | ✅ | ✅ | ✅ | 官方策略自停于 10%·n，余下按度补齐 |
+| NIRM | ✅ | ✅ | ✅ | 一次 GAT 前向，权重仅 24 KB |
 | TAD | ✅ | ✅ | ✅ | 有向图才有意义；无向图退化为度排序 |
 | GraphCLIP | ⚠️ | ⚠️ | ❌ | 约 70 ms/节点（每节点一个根子图前向） |
 | AutoSND | ✅ | ✅ | ✅ | 每次调用重新 LLM 搜索，成本最高 |
@@ -596,7 +629,7 @@ from network_dismantling.unified_interface import dismantle, METHOD_REGISTRY
 G = nx.barabasi_albert_graph(100, 4, seed=42)
 
 # 所有 kanResilience 环境方法
-methods = list(METHOD_REGISTRY.keys())  # 24 个方法
+methods = list(METHOD_REGISTRY.keys())  # 25 个方法
 for method in methods:
     seq = dismantle(G, method, stop_condition=10)
     print(f"{method}: removed {len(seq)} nodes")
@@ -616,6 +649,7 @@ for method in methods:
 | GND/EGND | Wandelt et al., *Nature Commun.* 2018 |
 | EI | Radicchi & Bianconi, *Phys. Rev. E* 2017 |
 | GDM | Fan et al., *PNAS* 2020 |
+| NIRM | Zhang & Wang, *CIKM* 2022 |
 | FINDER | Fan et al., *NeurIPS* 2020 |
 | Entanglement | 信息论网络鲁棒性系列工作 |
 | **MIND** | Tian et al., *AAAI* 2026 (oral), arXiv:2508.00706 |

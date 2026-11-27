@@ -14,8 +14,8 @@
 > （如 NetBreaker 基准、GFD、hyper-VDrank）、仅工作论文的 LLM 拆解研究
 > （Cebrian et al., 2023, working paper）、以及需要多层网络输入的 MultiDismantler
 > （Nat. Mach. Intell. 2025，本库为单层图）。
-> 仓库里另有 `NIRM` 适配器（`integration_adapters.nirm_order`），上游 PR 已 vendor 但**未注册**；
-> 它的论文不属 2026 顶刊顶会范围，本轮不再扩展，留作后续。
+> 仓库里另有已 vendor 的 `NIRM`（Zhang & Wang, CIKM 2022），本轮已一并注册进
+> `METHOD_REGISTRY`，用法见 `docs/README.md` §4.15。
 
 ---
 

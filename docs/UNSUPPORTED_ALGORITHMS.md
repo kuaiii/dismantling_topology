@@ -7,7 +7,7 @@
 
 ---
 
-## ✅ 已注册到统一接口的算法（24 个）
+## ✅ 已注册到统一接口的算法（25 个）
 
 | 类别 | 方法名 | 实现方式 |
 |------|--------|----------|
@@ -20,6 +20,7 @@
 | **GND / EGND** | `GND`, `EGND` | ✅ Python 重构（谱二分 + 割边顶点覆盖） |
 | **EI** | `EI_s1`, `EI_s2` | ✅ Python 重构（Newman-Ziff DSU + 贪心选择） |
 | **GDM / GDM+R** | `GDM`, `GDM+R` | ✅ networkx 重实现；权重 `models_newpg/` **git-ignored**，需另行准备 |
+| **NIRM**（CIKM 2022） | `NIRM` | ✅ 官方源码 + 发布 checkpoint（24 KB，随库分发） |
 | **MIND**（AAAI-26） | `MIND` | ✅ 官方源码 + 发布 checkpoint（随库分发） |
 | **TAD**（Nat. Commun. 2026） | `TAD` | ✅ 本库重实现，与官方曲线逐点一致 |
 | **AutoSND**（2026） | `AutoSND` | ✅ 官方源码；需 LLM API |
@@ -43,7 +44,6 @@
 | 算法 | 原因 |
 |------|------|
 | **FINDER_ND** | 依赖 TensorFlow 1.x，Python 3.10 无法安装。已有独立的 Python 3.7 + TF1.x 环境方案（见 `docs/README.md` §4.10）。 |
-| **NIRM** | 上游 PR 已 vendor 源码与权重，`integration_adapters.nirm_order` 可用，但**未注册**进 `METHOD_REGISTRY`；其论文不在本轮"2026 顶刊顶会"范围内，留作后续。 |
 | **decycler** (Min-Sum + BP) | 官方为 C++/Boost；纯 Python 实现功能可行但慢 2–3 个数量级。 |
 | **MultiDismantler** (Nat. Mach. Intell. 2025) | 面向多层/相互依赖网络；本库为单层图。 |
 

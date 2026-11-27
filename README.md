@@ -13,7 +13,7 @@ G = nx.barabasi_albert_graph(500, 3, seed=42)
 order = dismantle(G, method="MIND", stop_condition=10)   # full permutation, LCC <= 10
 ```
 
-## Methods (24 registered)
+## Methods (25 registered)
 
 | Group | Methods | Source |
 |---|---|---|
@@ -24,7 +24,7 @@ order = dismantle(G, method="MIND", stop_condition=10)   # full permutation, LCC
 | Core / decycling | `CoreHD` | Sci. Rep. 2016 |
 | Spectral | `GND`, `EGND` | Nat. Commun. 2018 / PRE 2019 |
 | Explosive immunization | `EI_s1`, `EI_s2` | PRE 2017 |
-| Supervised GNN | `GDM`, `GDM+R` | PNAS 2020 |
+| Supervised GNN | `GDM`, `GDM+R`, `NIRM` | PNAS 2020 / **CIKM 2022** |
 | Reinforcement learning | `MIND` | **AAAI 2026 (oral)** |
 | Directed / trophic | `TAD` | **Nat. Commun. 2026** |
 | LLM heuristic search | `AutoSND` | **2026** |
@@ -39,8 +39,8 @@ Details, equations, cost and caveats: [`docs/README.md`](docs/README.md) and the
 pip install -r requirements.txt      # CPU wheels for torch/PyG
 ```
 
-Everything except `MIND` and `GraphCLIP` runs on CPU with `networkx` + `scipy`.
-Those two need `torch`, `torch-geometric`, `torch-scatter` (`MIND` also `igraph`);
+Everything except `MIND`, `NIRM` and `GraphCLIP` runs on CPU with `networkx` + `scipy`.
+`NIRM` and `MIND` need `torch`, `torch-geometric`, `torch-scatter` (`MIND` also `igraph`);
 `GraphCLIP` needs `transformers` for **training** only.
 
 ## Quick start
