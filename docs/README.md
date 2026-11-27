@@ -437,184 +437,61 @@ solution, time_cost = dqn.EvaluateRealData(G, stepRatio=0.01)
 
 ### 4.11 MIND — Message Iteration Network Dismantler（AAAI-26 oral）
 
-- **出处**：Tian, Ferraro, Shorten, Jalili, Hamedmoghadam, *Learning Network Dismantling
-  Without Handcrafted Inputs*, AAAI 2026（oral），arXiv:2508.00706；代码
-  https://github.com/HaozheTian/MIND-ND
-- **原理**：
-  1. 每个节点以常量特征初始化，连续 6 层消息传递得到 **message-iteration profile**
-     （消除了对手工结构特征的依赖）；
-  2. **all-to-one attention** 把整图状态与候选节点表示聚合，读出每个候选的 Q 值；
-  3. SAC 策略在小型合成图上训练，逐步移除 Q 值最大的节点，直到 LCC < 10%·n。
-- **实现**：`network_dismantling/MIND/`。官方源码（commit `80d5b3c`）以子包形式 vendored，
-  权重 `upstream/saved/mind.ckpt`（2.6 MB）随库分发，运行时无需下载。相对上游只有两处
-  **非数值**改动：包内 import 改为相对导入（避免遮蔽顶层的 `env`/`networks`/`utils`），
-  以及索引张量显式 `torch.int64`（Windows 上 NumPy 会保留 int32，PyG scatter 需要 int64）。
-- **复杂度**：每步一次前向，约 `O(n + m)`；千节点图约 1–3 秒（GPU 更快）。
-- **参数**：
-
-  | 参数 | 说明 |
-  |---|---|
-  | `model_path` | 权重路径，默认 `network_dismantling/MIND/upstream/saved/mind.ckpt` |
-  | `device` | `cuda` / `cpu`，默认自动检测 |
-  | `verbose` | 打印官方 `validate` 的每图 AUC |
-
-- **注意**：官方策略自带停止规则（LCC < 10%·n），因此当 `stop_condition` 更严格时，
-  序列会比所需的短，其余节点按度降序补齐（库的统一约定）；依赖 `igraph`、`torch_scatter`。
+- **出处**：Tian et al., *Learning Network Dismantling Without Handcrafted Inputs*, AAAI 2026（oral），arXiv:2508.00706。
+- **原理**：常量特征经 6 层消息迭代得到节点 profile → all-to-one attention 读出 Q 值，SAC 策略逐步移除；只用小型合成图训练。
+- **实现**：`network_dismantling/MIND/`，官方源码 + `saved/mind.ckpt`（2.6 MB，随库分发）；相对上游仅两处非数值改动（包内相对 import、索引显式 int64）。
+- **参数**：`model_path`、`device`；依赖 `igraph` + `torch_scatter`。
+- **注意**：官方策略在 LCC < 10%·n 处自停，余下按度补齐。
 
 ```python
 seq = dismantle(G, 'MIND', stop_condition=10)
-seq = dismantle(G, 'MIND', stop_condition=10, device='cpu')
 ```
 
 ---
 
-### 4.12 TAD — 有向网络的营养级拆解（Nature Communications 2026）
+### 4.12 TAD — 有向网络营养级拆解（Nature Communications 2026）
 
-- **出处**：Liu, Hu, Wang, Liu, Zhang, *Optimal dismantling of directed networks*,
-  Nature Communications 17, 7866 (2026), doi:10.1038/s41467-026-74467-1（arXiv:2512.11416）；
-  代码 https://github.com/GavinHust/TAD
-- **原理**：
-  1. 求营养级 `h`：`(diag(k_in + k_out) − A − Aᵀ) h = k_in − k_out` 的最小二乘解，平移使 `min(h)=0`；
-  2. **network incoherence (NI) 中心性** `F_i = Σ_j Â_ij (|h_j − h_i| + 1)²`，其中 `Â` 只保留
-     反向边（`h_j < h_i`）并把贡献同时记到两端 —— 高分节点落在维持 GSCC 的有向环上；
-  3. 按 `F_i` 降序移除（分数只算一次，静态排序，与作者 `TAD_analysis.py` 一致）。
-- **实现**：`network_dismantling/TAD/tad_nx.py`，纯 `numpy`/`scipy.sparse`，用稀疏 Laplacian
-  求解，避免官方实现里的 `n×n` 稠密矩阵。
-- **与官方实现的一致性**：在作者发布的 1000 节点 ER/SF 图上，营养级最大偏差 `2e-8`，
-  全局 incoherence `F` 完全一致，GSCC 曲线与作者发布的 `*_back.npy` **逐点相同**（最大偏差 0.0），
-  10 张图上 NI 排序与 `back` 排序完全相同。
-- **参数**：
-
-  | 参数 | 说明 |
-  |---|---|
-  | `target` | `"lcc"`（默认，本库口径）或 `"gscc"`（论文口径，需有向图） |
-  | `orientation` | 仅对无向输入有效：`"random"`（默认，固定种子随机定向）/ `"bidirected"` |
-  | `seed` | 随机定向的种子 |
-
-- **有向 vs 无向**：NI 中心性只在有向网络上非平凡。对称图里每条边都是互惠的
-  （`k_in == k_out`），线性系统右端为零 → `h` 为常数 → 所有 `F_i = 0`，排序退化成节点编号顺序。
-  这是度量的数学性质，不是实现缺陷。因此无向输入默认走固定种子随机定向并发出一次
-  `RuntimeWarning`；`orientation="bidirected"` 保留用来复现该退化现象。库的
-  `DIRECTED_METHODS` 集合保证 `dismantle()` 对 TAD 不会把有向图压成无向图。
-- **效果**：在按作者生成器构造的有向 SF 网络（n=1000，λ=2.2–3.2）上，GSCC-AUC 0.0135，
-  优于 PageRank 0.0335、自适应度 0.0476、随机 0.0800；有向 ER 上 AUC 仍最好，但到达阈值
-  所需移除数略多于自适应度（379.5 vs 355.0），与论文"ER 高 incoherence 时优势减弱"的结论一致。
-  在**无向**拓扑网络上（随机定向约定）TAD 不如 degree —— 这说明它的价值来自真实的方向性。
+- **出处**：Liu et al., *Optimal dismantling of directed networks*, Nat. Commun. 17, 7866 (2026)，doi:10.1038/s41467-026-74467-1。
+- **原理**：解 `(diag(k_in+k_out) − A − Aᵀ)h = k_in − k_out` 得营养级 `h`；NI 中心性 `F_i = Σ_j Â_ij(|h_j−h_i|+1)²`（只计反向边）；按 `F_i` 降序移除（静态）。
+- **实现**：`network_dismantling/TAD/tad_nx.py`，稀疏 Laplacian + COO 累加；与作者发布曲线逐点一致。
+- **参数**：`target="lcc"|"gscc"`、`orientation`（无向输入默认固定种子随机定向）、`seed`。
+- **注意**：对称图上 NI 恒为 0，因此无向输入会退化；有向输入才有意义，`dismantle()` 通过 `DIRECTED_METHODS` 保留方向。
 
 ```python
-seq = dismantle(DiGraph, 'TAD', stop_condition=10, target='gscc')  # 论文口径
-seq = dismantle(G, 'TAD', stop_condition=10)                        # 无向图：随机定向
+seq = dismantle(DiGraph, 'TAD', stop_condition=10, target='gscc')
 ```
 
 ---
 
 ### 4.13 AutoSND — LLM 三阶段自动启发式搜索（2026）
 
-- **出处**：Hu, Fan, Deng, Cao, *AutoSND: From Execution Evidence to Structural Policies
-  for Automated Network Dismantling Heuristic Discovery*, arXiv:2608.03653 (2026)；
-  代码 https://github.com/MirrorNew/AutoSND
-- **原理**：三阶段树搜索，产出的是**完整可执行程序**而非打分函数：
-  - Stage I 从简单启发式出发广泛生成候选，归档执行证据（质量、耗时、失败状态）；
-  - Stage II 把证据编译成结构策略（允许的局部信号、邻域访问、状态更新范围）；
-  - Stage III 以策略为条件继续搜索，得到质量优先（`AutoSND-Q`）与速度优先（`AutoSND-S`）候选。
-- **实现**：`network_dismantling/AutoSND/`（上游源码 + `integration_adapters.autosnd_search_order`）。
-  候选程序在 `multiprocessing` 子进程里执行并带超时保护。
-- **参数 / 环境**：
-
-  | 项 | 说明 |
-  |---|---|
-  | `AUTOSND_API_URL` / `AUTOSND_API_KEY` / `AUTOSND_MODEL` | OpenAI 兼容接口；缺一即报错 |
-  | `.autosnd.env` | 可选：仓库根目录的 `KEY=VALUE` 文件（**git-ignored**），免去每次导出环境变量；环境变量优先 |
-  | `AUTOSND_RETRIES` | 单次 HTTP 失败的重试次数，默认 4（上游默认 2 偏紧，DeepSeek 偶发 429/重置） |
-  | `selection` | `"quality"`（默认）或 `"speed"` |
-  | `config_path` | 默认 `upstream/configs/smoke.yaml`（4/4 候选）；DeepSeek 建议用 `configs/smoke_deepseek.yaml`（8/8） |
-  | `llm_client` | 可直接注入 `LLMClient`（离线契约测试用） |
-
-- **实测（DeepSeek 后端，`configs/smoke_deepseek.yaml`）**：karate(34) 到 LCC ≤ 1 需 **14** 次移除
-  （degree 20，CoreHD/GND 14）；BA(60,3) 到 LCC ≤ 6 需 **20** 次移除，31–35 s、约 20 次 LLM 调用。
-  用上游 4/4 的 smoke 预算时 DeepSeek 经常整批候选无效而中止，8/8 才稳定。
-- **为弱代码模型做的容错（本地 patch，搜索语义不变）**：
-  1. Stage II 的 `cap_bounds` 键名在 prompt 里没有枚举，DeepSeek 会自造（如 `neighbor_scope_max`）；
-     现在 prompt 显式列出允许键，解析时**丢弃未知键**而不是作废整条 proposal；
-  2. LLM-Struct 越界取值（未知 family/signal）改为**裁剪/回退**（family→`other`，未知信号丢弃），不再整体报错；
-  3. 生成失败（无代码）的候选不再调用 LLM-Struct，直接采用 prompt 规定的中性结构；
-  4. `LLMClient` 重试次数可配（默认 4），避免单次瞬时 HTTP 错误中断整场搜索。
-- **注意**：
-  - **每次调用都重新搜索**（不是加载固定策略），成本随候选数线性增长；产物写入 `runs/AutoSND/<时间戳>/`；
-  - 结果**随机**：LLM 生成的候选可能整批无效，此时会抛错（体检脚本会自动重试一次）；
-  - Windows 下必须在 `if __name__ == "__main__":` 保护的脚本里调用（子进程 spawn 会重新导入主模块）；
-  - 该方法是目前唯一"LLM 原生"的拆解方法（LLM 生成拆解程序），与 GraphCLIP 的"大模型表征"路线不同。
+- **出处**：Hu et al., *AutoSND: From Execution Evidence to Structural Policies…*, arXiv:2608.03653 (2026)。
+- **原理**：Stage I 生成候选程序并归档执行证据 → Stage II 编译成结构策略 → Stage III 按策略继续搜索，输出质量优先/速度优先的完整拆解程序。
+- **使用**：需要 LLM 凭据（仓库根目录 `.autosnd.env`，或 `AUTOSND_API_URL/KEY/MODEL`）；DeepSeek 后端建议 `config_path=configs/smoke_deepseek.yaml`；Windows 下必须在 `if __name__ == "__main__":` 内调用。
+- **注意**：每次调用都重新搜索（约 20 次 LLM 调用、30 s 级），结果随机；整批候选无效时会抛错，重跑即可。实测 BA(60,3) 需 20/60 次移除、karate 14/34。
 
 ```python
 # Windows: 放在 main guard 内
 seq = dismantle(G, 'AutoSND', stop_condition=10)
-seq = dismantle(G, 'AutoSND', stop_condition=10, selection='speed')
 ```
 
 ---
 
 ### 4.14 GraphCLIP — 图基础模型读数（WWW 2025）
 
-- **出处**：Zhu et al., *GraphCLIP: Enhancing Transferability in Graph Foundation Models
-  for Text-Attributed Graphs*, WWW 2025；代码 https://github.com/ZhuYun97/GraphCLIP
-- **原理**：12 层 GPS 图编码器（1024 通道）与**冻结**的 all-MiniLM-L6-v2 文本塔做对称
-  InfoNCE 对齐，输入是（根子图，图摘要）对；把子图/中心节点表示迁移到下游任务，无需目标图微调。
-- **为什么不能直接用官方权重**：GraphCLIP **没有 intervention head**，且发布权重只在 Google
-  Drive、训练于带文本属性的引文网络。因此本库按参考项目（P06-ARCH-HDKR）的 GFM 基线做法：
-  1. 用确定性结构句子（度、聚类、coreness、邻居平均度）替代不存在的文本属性；
-  2. 用 GraphCLIP 自己的目标函数（官方架构与损失、冻结文本塔）在固定种子生成的小型合成图池上预训练；
-  3. 用 ridge 读数把 768 维节点表示回归到**半径 2 的 collective influence** 分数，按该分数降序拆解。
-  于是它是一个"**用本库图重训 GraphCLIP 目标函数**"的基线，不是作者发布的 checkpoint；
-  这一点写进了产物元数据。
-- **成本**：训练 12 张图（n=100–200）×3 epoch ≈ 数分钟（GPU）；推理约 70 ms/节点
-  （每节点一个根子图前向），因此默认只在小图上跑。读数在训练池上的 R² ≈ 0.70。
-- **参数**：
-
-  | 参数 | 说明 |
-  |---|---|
-  | `model_path` | 产物路径，默认 `network_dismantling/GraphCLIP/checkpoints/graphclip_nd.pt`（git-ignored） |
-  | `device` | 默认自动检测 |
-
-```bash
-python scripts/train_graphclip.py                  # 只需跑一次
-```
-
-```python
-seq = dismantle(G, 'GraphCLIP', stop_condition=10)
-```
+- **出处**：Zhu et al., *GraphCLIP*, WWW 2025。
+- **原理**：GPS 编码器 + 冻结 MiniLM 文本塔做对比预训练；本库用其目标函数在自有合成图上重训，再用 ridge 读数回归 CI2 分数（官方无 intervention head，权重仅在 Drive）。
+- **参数**：`model_path`（默认 `checkpoints/graphclip_nd.pt`，约 490 MB，git-ignored）、`device`。
+- **注意**：先跑一次 `python scripts/train_graphclip.py`；推理约 70 ms/节点。
 
 ---
 
 ### 4.15 NIRM — 从微型网络训练的影响力排序（CIKM 2022）
 
-- **出处**：Jiazheng Zhang, Bang Wang, *Dismantling Complex Networks by a Neural Model
-  Trained from Tiny Networks*, CIKM'22 (2022)。
-- **原理**：把拆解看作节点影响力排序：用极小的合成网络训练一个 GAT 编码器，
-  一次前向给全图节点打分，按分数降序拆解（one-pass）。属于监督式 GNN 路线，
-  与 GDM 同族但训练图更小、不做逐点决策。
-- **实现**：`integration_adapters.nirm_order` 复现官方 `Test.py` 的五个手工特征
-  （度、二阶邻居数、邻居平均度、聚类系数、常数列，逐列归一化）、邻接非零序构建
-  `edge_index`、`NIRM()` 前向与 `topk` 排序。PyG 1.7 → 2.7 的权键迁移
-  （`att_l/att_r` → `att_src/att_dst`，`lin_l/lin_r` → `lin`）在加载时校验，
-  缺键或多键直接报错，不会静默忽略。权重
-  `upstream/checkpoints/NIRM_onepass.pkl`（24 KB）随库分发。
-- **参数**：
-
-  | 参数 | 说明 |
-  |---|---|
-  | `model_path` | 权重路径，默认 `upstream/checkpoints/NIRM_onepass.pkl` |
-  | `device` | 默认 `cpu`；大图可传 `cuda` |
-
-- **复杂度**：一次 GAT 前向 `O(m·h)`；模型按「权重 + device」缓存，首次加载约 6 s，
-  之后重复调用约 0.01 s。
-- **注意**：返回作者的**完整排序**（不做截断），`dismantle()` 原样返回；
-  依赖 `torch` + `torch_geometric`。
-
-```python
-seq = dismantle(G, 'NIRM', stop_condition=10)
-```
-
----
+- **出处**：Zhang & Wang, *Dismantling Complex Networks by a Neural Model Trained from Tiny Networks*, CIKM 2022。
+- **原理**：GAT 一次前向给全图节点打分，按分数降序拆解（one-pass）。
+- **参数**：`model_path`（默认 `upstream/checkpoints/NIRM_onepass.pkl`，24 KB，随库）、`device`。
+- **注意**：返回作者的完整排序、不做截断；依赖 `torch` + `torch_geometric`。
 
 ## 5. 结果文件说明
 
@@ -661,10 +538,9 @@ seq = dismantle(G, 'NIRM', stop_condition=10)
 |------|-------------|---------------|------------|------|
 | brute_force | ✅ 精确 | ❌ 不可行 | ❌ 不可行 | 仅 n ≤ 30 |
 | betweenness | ✅ | ⚠️ 慢 | ❌ 极慢 | BA-1000 需 100+s |
-| GND | ✅ | ⚠️ 慢 | ❌ 极慢 | BA-1000 需 15+s |
 | CI_L2 | ✅ | ✅ | ✅ | 综合最优 |
 | CoreHD | ✅ | ✅ | ✅ | ER 上优于 BA |
-| GND / EGND | ✅ | ✅ | ✅ | 顶点覆盖改为堆式贪心后 n=1000 约 0.3 s；EGND = 10 次取最优 |
+| GND / EGND | ✅ | ✅ | ✅ | 堆式顶点覆盖后 n=1000 约 0.3 s；EGND = 10 次取最优 |
 | EI_s1/EI_s2 | ✅ | ✅ | ✅ | 集合型；n=500 约 0.1 s |
 | GDM/GDM+R | ✅ | ✅ | ✅ | 需 PyTorch |
 | FINDER | ✅ | ✅ | ✅ | 需 TF 1.x |
