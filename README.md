@@ -55,8 +55,8 @@ python scripts/benchmark_tad_directed.py          # TAD on directed networks
 |---|---|---|
 | `CI_L1/L2/L3` | `network_dismantling/CI/CI.exe` | `python scripts/build_ci.py` |
 | `GDM`, `GDM+R` | `GDM/models_newpg/gdm_nx_best.pth` | download from [HF: huzhzh/Network_datasets](https://huggingface.co/datasets/huzhzh/Network_datasets) (`gdm/`), mirror `hf-mirror.com` |
-| `AutoSND` | LLM credentials | `.autosnd.env` (git-ignored) or `AUTOSND_API_URL/KEY/MODEL`; call from an `if __name__ == "__main__":` block on Windows |
-| `GraphCLIP` | `GraphCLIP/checkpoints/graphclip_nd.pt` | `python scripts/train_graphclip.py` |
+| `AutoSND` | LLM credentials | `cp .autosnd.env.example .autosnd.env` and fill it in (git-ignored); call from an `if __name__ == "__main__":` block on Windows |
+| `GraphCLIP` | `GraphCLIP/checkpoints/graphclip_nd.pt` | `python scripts/train_graphclip.py` (model source is vendored, see [`upstream/README.md`](network_dismantling/GraphCLIP/upstream/README.md)) |
 | `FINDER` | TensorFlow 1.x + Python 3.7 | separate `finder_tf` env, not registered in the interface |
 
 ## Docs

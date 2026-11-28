@@ -467,7 +467,7 @@ seq = dismantle(DiGraph, 'TAD', stop_condition=10, target='gscc')
 
 - **出处**：Hu et al., *AutoSND: From Execution Evidence to Structural Policies…*, arXiv:2608.03653 (2026)。
 - **原理**：Stage I 生成候选程序并归档执行证据 → Stage II 编译成结构策略 → Stage III 按策略继续搜索，输出质量优先/速度优先的完整拆解程序。
-- **使用**：需要 LLM 凭据（仓库根目录 `.autosnd.env`，或 `AUTOSND_API_URL/KEY/MODEL`）；DeepSeek 后端建议 `config_path=configs/smoke_deepseek.yaml`；Windows 下必须在 `if __name__ == "__main__":` 内调用。
+- **使用**：需要 LLM 凭据——`cp .autosnd.env.example .autosnd.env` 后填入（该文件 git-ignored），或直接设 `AUTOSND_API_URL/KEY/MODEL`；DeepSeek 后端建议 `config_path=configs/smoke_deepseek.yaml`；Windows 下必须在 `if __name__ == "__main__":` 内调用。
 - **注意**：每次调用都重新搜索（约 20 次 LLM 调用、30 s 级），结果随机；整批候选无效时会抛错，重跑即可。实测 BA(60,3) 需 20/60 次移除、karate 14/34。
 
 ```python
